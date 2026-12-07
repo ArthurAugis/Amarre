@@ -1,0 +1,330 @@
+//! SSH connection, terminal session and SFTP session. No dependency on Tauri: testable on its own.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts};
+use russh::{ChannelMsg, Disconnect, client};
+use serde::Serialize;
+use tokio::sync::mpsc;
+
+use crate::fsys::RemoteFs;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+// No `Debug` on these types: they carry secrets.
+pub enum Auth {
+    Password { password: String },
+    Key { path: String, passphrase: Option<String> },
+}
+
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: Auth,
+    /// SHA256 fingerprint the user has just accepted for an unknown host.
+    pub trust_fingerprint: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectError {
+    UnknownHost { fingerprint: String },
+    HostKeyChanged { line: usize },
+    AuthFailed,
+    Other { message: String },
+}
+
+impl ConnectError {
+    pub fn other(error: impl std::fmt::Display) -> Self {
+        Self::Other { message: error.to_string() }
+    }
+}
+
+pub enum Event {
+    Data(Vec<u8>),
+    Closed(String),
+}
+
+pub enum Cmd {
+    Write(Vec<u8>),
+    Resize(u32, u32),
+    Close,
+}
+
+pub fn default_known_hosts() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+}
+
+fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix('~'), std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', '\\'])),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Accepts a known key, or an unknown key whose fingerprint the user approved
+/// (it is then saved). A changed key is always refused.
+fn judge_host_key(host: &str, port: u16, key: &PublicKey, trust_fingerprint: Option<&str>, known_hosts_file: &Path) -> Result<(), ConnectError> {
+    let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+    match known_hosts::check_known_hosts_path(host, port, key, known_hosts_file) {
+        Ok(true) => Ok(()),
+        Ok(false) if trust_fingerprint == Some(fingerprint.as_str()) => {
+            known_hosts::learn_known_hosts_path(host, port, key, known_hosts_file).map_err(ConnectError::other)
+        }
+        Ok(false) => Err(ConnectError::UnknownHost { fingerprint }),
+        Err(keys::Error::KeyChanged { line }) => Err(ConnectError::HostKeyChanged { line }),
+        Err(error) => Err(ConnectError::other(error)),
+    }
+}
+
+pub struct Handler {
+    host: String,
+    port: u16,
+    trust_fingerprint: Option<String>,
+    known_hosts_file: PathBuf,
+    rejection: Arc<Mutex<Option<ConnectError>>>,
+}
+
+impl client::Handler for Handler {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let verdict = judge_host_key(&self.host, self.port, &key.public_key(), self.trust_fingerprint.as_deref(), &self.known_hosts_file);
+        Ok(match verdict {
+            Ok(()) => true,
+            Err(error) => {
+                *self.rejection.lock().unwrap() = Some(error);
+                false
+            }
+        })
+    }
+}
+
+pub type Connection = client::Handle<Handler>;
+
+/// Opens the connection, checks the host key and authenticates.
+pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connection, ConnectError> {
+    let rejection = Arc::new(Mutex::new(None));
+    let handler = Handler {
+        host: target.host.clone(),
+        port: target.port,
+        trust_fingerprint: target.trust_fingerprint,
+        known_hosts_file,
+        rejection: rejection.clone(),
+    };
+    let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), ..Default::default() });
+    // A refused host key comes back from russh as a generic error:
+    // the real reason is the one left in `rejection`.
+    let explain = |error: russh::Error| rejection.lock().unwrap().take().unwrap_or_else(|| ConnectError::other(error));
+
+    let connecting = client::connect(config, (target.host.as_str(), target.port), handler);
+    let mut session =
+        tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| ConnectError::other("Connection timed out"))?.map_err(&explain)?;
+
+    let auth = match target.auth {
+        Auth::Password { password } => session.authenticate_password(&target.user, password).await,
+        Auth::Key { path, passphrase } => {
+            let key = keys::load_secret_key(expand_home(&path), passphrase.as_deref())
+                .map_err(|error| ConnectError::other(format!("Cannot read key: {error}")))?;
+            let hash = session.best_supported_rsa_hash().await.map_err(&explain)?.flatten();
+            session.authenticate_publickey(&target.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await
+        }
+    }
+    .map_err(&explain)?;
+    if !auth.success() {
+        return Err(ConnectError::AuthFailed);
+    }
+    Ok(session)
+}
+
+/// SFTP session on its own connection. Dropping the `RemoteFs` closes the connection.
+pub async fn sftp(target: Target, known_hosts_file: PathBuf) -> Result<RemoteFs, ConnectError> {
+    let connection = open(target, known_hosts_file).await?;
+    let channel = connection.channel_open_session().await.map_err(ConnectError::other)?;
+    channel.request_subsystem(true, "sftp").await.map_err(ConnectError::other)?;
+    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.map_err(ConnectError::other)?;
+    Ok(RemoteFs { sftp, _connection: connection })
+}
+
+/// Runs one command on its own connection and returns its standard output.
+pub async fn exec(target: Target, known_hosts_file: PathBuf, command: &str) -> Result<Vec<u8>, ConnectError> {
+    let connection = open(target, known_hosts_file).await?;
+    let mut channel = connection.channel_open_session().await.map_err(ConnectError::other)?;
+    channel.exec(true, command).await.map_err(ConnectError::other)?;
+    let mut output = Vec::new();
+    while let Some(message) = channel.wait().await {
+        if let ChannelMsg::Data { data } = message {
+            output.extend_from_slice(&data);
+        }
+    }
+    Ok(output)
+}
+
+/// Starts a shell with a PTY. Returns the command sender; output arrives through `on_event`.
+pub async fn shell(
+    target: Target,
+    cols: u32,
+    rows: u32,
+    known_hosts_file: PathBuf,
+    on_event: impl Fn(Event) + Send + 'static,
+) -> Result<mpsc::UnboundedSender<Cmd>, ConnectError> {
+    let session = open(target, known_hosts_file).await?;
+    let mut channel = session.channel_open_session().await.map_err(ConnectError::other)?;
+    channel.request_pty(false, "xterm-256color", cols, rows, 0, 0, &[]).await.map_err(ConnectError::other)?;
+    channel.request_shell(false).await.map_err(ConnectError::other)?;
+
+    let (commands, mut inbox) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut reason = String::from("Connection closed by server");
+        loop {
+            tokio::select! {
+                command = inbox.recv() => match command {
+                    Some(Cmd::Write(bytes)) => {
+                        if channel.data_bytes(bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Cmd::Resize(cols, rows)) => {
+                        let _ = channel.window_change(cols, rows, 0, 0).await;
+                    }
+                    Some(Cmd::Close) | None => {
+                        reason = String::from("Disconnected");
+                        break;
+                    }
+                },
+                message = channel.wait() => match message {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        on_event(Event::Data(data.to_vec()));
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => {
+                        reason = format!("Session ended (code {exit_status})");
+                    }
+                    Some(ChannelMsg::Close) | None => break,
+                    Some(_) => {}
+                },
+            }
+        }
+        let _ = session.disconnect(Disconnect::ByApplication, "", "en").await;
+        on_event(Event::Closed(reason));
+    });
+    Ok(commands)
+}
+
+#[cfg(test)]
+mod tests {
+    use russh::keys::PrivateKey;
+    use russh::keys::ssh_key::private::Ed25519Keypair;
+
+    use super::*;
+    use crate::testserver;
+
+    const HOST: &str = "127.0.0.1";
+
+    fn other_key(seed: u8) -> PrivateKey {
+        PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]))
+    }
+
+    async fn start_server() -> u16 {
+        testserver::start(0, testserver::tree(&[])).await
+    }
+
+    fn known_hosts_file(test: &str) -> PathBuf {
+        let file = std::env::temp_dir().join(format!("amarre-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        file
+    }
+
+    fn target(port: u16, password: &str, trust_fingerprint: Option<String>) -> Target {
+        Target { host: HOST.into(), port, user: "test".into(), auth: Auth::Password { password: password.into() }, trust_fingerprint }
+    }
+
+    async fn connect(target: Target, file: PathBuf, on_event: impl Fn(Event) + Send + 'static) -> Result<mpsc::UnboundedSender<Cmd>, ConnectError> {
+        shell(target, 80, 24, file, on_event).await
+    }
+
+    #[tokio::test]
+    async fn unknown_host_is_refused_then_trusted_then_remembered() {
+        let port = start_server().await;
+        let file = known_hosts_file("trust");
+
+        let refused = connect(target(port, "secret", None), file.clone(), |_| {}).await;
+        let Err(ConnectError::UnknownHost { fingerprint }) = refused else {
+            panic!("un host inconnu doit être refusé");
+        };
+        assert!(fingerprint.starts_with("SHA256:"));
+
+        let wrong = Some(String::from("SHA256:autre"));
+        assert!(connect(target(port, "secret", wrong), file.clone(), |_| {}).await.is_err());
+
+        let (events, mut received) = mpsc::unbounded_channel();
+        let session = connect(target(port, "secret", Some(fingerprint)), file.clone(), move |event| {
+            let _ = events.send(event);
+        })
+        .await
+        .expect("empreinte validée : connexion acceptée");
+
+        // The test server first sends its banner, then echoes what it receives.
+        session.send(Cmd::Write(b"ping".to_vec())).ok().unwrap();
+        let mut output = Vec::new();
+        while !output.ends_with(b"ping") {
+            let Some(Event::Data(bytes)) = received.recv().await else {
+                panic!("données attendues");
+            };
+            output.extend(bytes);
+        }
+
+        session.send(Cmd::Close).ok().unwrap();
+        let Some(Event::Closed(reason)) = received.recv().await else {
+            panic!("fermeture attendue");
+        };
+        assert_eq!(reason, "Disconnected");
+
+        // The key has been saved: the fingerprint is no longer needed.
+        assert!(connect(target(port, "secret", None), file, |_| {}).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn wrong_password_is_auth_failed() {
+        let port = start_server().await;
+        let file = known_hosts_file("auth");
+        known_hosts::learn_known_hosts_path(HOST, port, testserver::host_key().public_key(), &file).unwrap();
+
+        let result = connect(target(port, "faux", None), file, |_| {}).await;
+        assert_eq!(result.err(), Some(ConnectError::AuthFailed));
+    }
+
+    #[tokio::test]
+    async fn key_file_authenticates_and_unreadable_key_is_reported() {
+        let port = start_server().await;
+        let file = known_hosts_file("key");
+        known_hosts::learn_known_hosts_path(HOST, port, testserver::host_key().public_key(), &file).unwrap();
+
+        let key_file = known_hosts_file("key-id");
+        let pem = other_key(9).to_openssh(russh::keys::ssh_key::LineEnding::LF).unwrap();
+        std::fs::write(&key_file, pem.as_bytes()).unwrap();
+
+        let with_key =
+            |path: &Path| Target { auth: Auth::Key { path: path.to_string_lossy().into_owned(), passphrase: None }, ..target(port, "", None) };
+        assert!(connect(with_key(&key_file), file.clone(), |_| {}).await.is_ok());
+
+        let missing = connect(with_key(Path::new("absent.key")), file, |_| {}).await;
+        let Err(ConnectError::Other { message }) = missing else {
+            panic!("une clé absente doit être signalée");
+        };
+        assert!(message.starts_with("Cannot read key"));
+    }
+
+    #[tokio::test]
+    async fn changed_host_key_is_refused_even_if_trusted() {
+        let port = start_server().await;
+        let file = known_hosts_file("changed");
+        known_hosts::learn_known_hosts_path(HOST, port, other_key(2).public_key(), &file).unwrap();
+
+        let fingerprint = testserver::host_key().public_key().fingerprint(HashAlg::Sha256).to_string();
+        let result = connect(target(port, "secret", Some(fingerprint)), file, |_| {}).await;
+        assert!(matches!(result.err(), Some(ConnectError::HostKeyChanged { .. })));
+    }
+}

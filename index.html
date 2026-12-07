@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Amarre</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+
+  <body>
+    <!-- Title bar: the window has no Windows decoration, empty areas drag it. -->
+    <header id="tabbar" data-tauri-drag-region>
+      <button id="menu-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11 M2.5 8h11 M2.5 11.5h11" /></svg>
+      </button>
+      <svg id="brand" viewBox="0 0 32 32" role="img" aria-label="Amarre" data-tauri-drag-region><rect width="32" height="32" rx="7" /><g><rect x="4" y="9" width="24" height="5.5" rx="2.75" /><rect x="10.5" y="13" width="3.5" height="9" /><rect x="18" y="13" width="3.5" height="9" /><rect x="8" y="20.5" width="16" height="3.5" rx="1.2" /></g></svg>
+      <button id="home-tab" type="button" class="active">
+        <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M3 2.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 4.25v1.5h1.5v-1.5z M3 8.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 10.25v1.5h1.5v-1.5z" /></svg>
+        Hosts
+      </button>
+      <button id="sftp-tab" type="button" title="New file tab: local disk and server side by side">
+        <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>
+        SFTP
+      </button>
+      <div id="tabs" role="tablist" aria-label="Open sessions" data-tauri-drag-region></div>
+      <div id="layouts" role="group" aria-label="Pane layout">
+        <button id="layout-columns" type="button" title="Two panes side by side" aria-label="Two panes side by side">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2z M8 3v10" /></svg>
+        </button>
+        <button id="layout-grid" type="button" title="Grid of four panes" aria-label="Grid of four panes">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2z M8 3v10 M2 8h12" /></svg>
+        </button>
+      </div>
+      <div id="window-controls">
+        <button id="win-min" type="button" aria-label="Minimize window">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" /></svg>
+        </button>
+        <button id="win-max" type="button" aria-label="Maximize or restore window">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z" /></svg>
+        </button>
+        <button id="win-close" type="button" aria-label="Close Amarre">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8 M12 4l-8 8" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="workspace">
+      <!-- Navigation, beside the home page and the sessions alike; the title bar's menu button hides it. -->
+      <aside id="sidebar">
+        <button id="nav-hosts" type="button" class="nav-item" aria-current="page">
+          <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M3 2.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 4.25v1.5h1.5v-1.5z M3 8.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 10.25v1.5h1.5v-1.5z" /></svg>
+          Hosts
+          <span id="host-count" class="count"></span>
+        </button>
+        <button id="nav-keys" type="button" class="nav-item">
+          <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.5 5a3.5 3.5 0 1 0 3.3 4.6H10l.9-.9.9.9.9-.9.9.9.9-1.1-1.1-1.1H8.8A3.5 3.5 0 0 0 5.5 5z M4.6 7.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" /></svg>
+          Keychain
+          <span id="key-count" class="count"></span>
+        </button>
+        <button id="import-hosts" type="button" class="nav-item">
+          <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2h1.5v5.2l1.7-1.7 1.05 1.05L8 10.05 4.5 6.55 5.55 5.5l1.7 1.7z M2.5 11.5h11V14h-11z" /></svg>
+          Import
+        </button>
+        <button id="export-hosts" type="button" class="nav-item">
+          <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.75 10h-1.5V4.8l-1.7 1.7L4.5 5.45 8 1.95l3.5 3.5-1.05 1.05-1.7-1.7z M2.5 11.5h11V14h-11z" /></svg>
+          Export
+        </button>
+        <button id="nav-settings" type="button" class="nav-item">
+          <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h6.5v1.5H2z M11.5 4H14v1.5h-2.5z M9 2.75h2v4H9z M2 10.5h2.5V12H2z M7.5 10.5H14V12H7.5z M5 9.25h2v4H5z" /></svg>
+          Settings
+        </button>
+      </aside>
+      <!-- Home page (Hosts, Keychain or Settings): shown when no session is open, or from the sidebar and the Hosts tab. -->
+      <section id="empty">
+        <div id="home-main">
+          <div id="home-bar">
+            <label class="search">
+              <input id="search" type="search" placeholder="Search hosts, addresses, groups" aria-label="Search" />
+            </label>
+            <div id="home-actions">
+              <button id="new-host" type="button">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10 M3 8h10" /></svg>
+                New host
+              </button>
+              <button id="new-key" type="button" hidden>
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10 M3 8h10" /></svg>
+                New key
+              </button>
+            </div>
+          </div>
+          <nav id="hosts" aria-label="Hosts"></nav>
+          <section id="keys" aria-label="Keychain" hidden></section>
+          <section id="settings" aria-label="Settings" hidden></section>
+        </div>
+      </section>
+      <div id="roots" hidden></div>
+    </main>
+
+    <dialog id="host-dialog">
+      <form id="host-form" method="dialog" autocomplete="off">
+        <h2 id="host-title"></h2>
+        <div class="fields">
+          <label class="wide">Name <input id="f-name" required /></label>
+          <label class="wide">Address <input id="f-address" required placeholder="example.com or 203.0.113.10" /></label>
+          <label>Port <input id="f-port" type="number" min="1" max="65535" required /></label>
+          <label>User <input id="f-user" required /></label>
+          <label class="wide">Group <input id="f-group" list="groups" placeholder="optional" /></label>
+          <datalist id="groups"></datalist>
+          <fieldset class="wide swatches">
+            <legend>Tile colour</legend>
+            <input type="radio" name="f-color" value="blue" aria-label="Blue" title="Blue" checked />
+            <input type="radio" name="f-color" value="pink" aria-label="Pink" title="Pink" />
+            <input type="radio" name="f-color" value="green" aria-label="Green" title="Green" />
+            <input type="radio" name="f-color" value="orange" aria-label="Orange" title="Orange" />
+            <input type="radio" name="f-color" value="violet" aria-label="Violet" title="Violet" />
+            <input type="radio" name="f-color" value="teal" aria-label="Teal" title="Teal" />
+            <input type="radio" name="f-color" value="red" aria-label="Red" title="Red" />
+            <input type="radio" name="f-color" value="grey" aria-label="Grey" title="Grey" />
+          </fieldset>
+          <label class="wide">
+            Authentication
+            <select id="f-auth">
+              <option value="password">Password</option>
+              <option value="key">SSH key</option>
+            </select>
+          </label>
+          <label class="wide" data-auth="password">Password <input id="f-password" type="password" /></label>
+          <label class="wide" data-auth="key">
+            Key
+            <select id="f-key"></select>
+          </label>
+          <label class="wide" data-auth="key" data-custom>
+            Key file
+            <span class="row">
+              <input id="f-key-path" placeholder="C:\Users\...\id_ed25519" />
+              <button id="browse" type="button">Browse</button>
+            </span>
+          </label>
+          <label class="wide" data-auth="key">Key passphrase <input id="f-passphrase" type="password" /></label>
+        </div>
+        <p class="hint">The password and the passphrase are stored in Windows Credential Manager, never in a file.</p>
+        <p id="form-error" role="alert"></p>
+        <menu>
+          <button id="delete-host" type="button" class="danger">Delete</button>
+          <span class="spacer"></span>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="save" class="primary">Save</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="export-dialog">
+      <form id="export-form" method="dialog" autocomplete="off">
+        <h2>Export hosts</h2>
+        <div class="fields">
+          <label class="wide">
+            Contents
+            <select id="x-kind">
+              <option value="full">Everything: hosts, passwords and keys (encrypted file)</option>
+              <option value="plain">Hosts only, no secrets (readable JSON)</option>
+            </select>
+          </label>
+          <label class="wide" data-kind="full">File passphrase <input id="x-passphrase" type="password" /></label>
+          <label class="wide" data-kind="full">Passphrase, again <input id="x-confirm" type="password" /></label>
+          <label class="wide">
+            File to create
+            <span class="row">
+              <input id="x-path" required />
+              <button id="x-browse" type="button">Browse</button>
+            </span>
+          </label>
+        </div>
+        <p class="hint" data-kind="full">The passphrase is not saved anywhere: without it, the file cannot be recovered.</p>
+        <p id="export-message" role="alert"></p>
+        <menu>
+          <span class="spacer"></span>
+          <button value="cancel" formnovalidate>Close</button>
+          <button value="run" class="primary">Export</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="import-dialog">
+      <form id="import-form" method="dialog" autocomplete="off">
+        <h2>Import hosts</h2>
+        <div class="fields">
+          <label class="wide">
+            Source
+            <select id="i-kind">
+              <option value="amarre">File exported by Amarre</option>
+              <option value="config">OpenSSH config (~/.ssh/config)</option>
+            </select>
+          </label>
+          <label class="wide">
+            File
+            <span class="row">
+              <input id="i-path" />
+              <button id="i-browse" type="button">Browse</button>
+            </span>
+          </label>
+          <label class="wide" data-kind="amarre">Passphrase <input id="i-passphrase" type="password" placeholder="only if the file is encrypted" /></label>
+        </div>
+        <p class="hint" data-kind="amarre">Import merges: a known host is updated, none is deleted.</p>
+        <p class="hint" data-kind="config">Adds one host per Host entry (HostName, User, Port, IdentityFile). Servers already known are left untouched. Leave the file empty to read ~/.ssh/config.</p>
+        <p id="import-message" role="alert"></p>
+        <menu>
+          <span class="spacer"></span>
+          <button value="cancel" formnovalidate>Close</button>
+          <button value="run" class="primary">Import</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="key-dialog">
+      <form id="key-form" method="dialog" autocomplete="off">
+        <h2>New key</h2>
+        <div class="fields">
+          <label class="wide">Name <input id="k-name" required placeholder="id_ed25519" /></label>
+          <label class="wide">
+            Source
+            <select id="k-kind">
+              <option value="generate">Generate a new Ed25519 key</option>
+              <option value="paste">Paste a private key</option>
+              <option value="file">Import a key file</option>
+            </select>
+          </label>
+          <label class="wide" data-kind="paste">Private key <textarea id="k-text" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+          <label class="wide" data-kind="file">
+            Key file
+            <span class="row">
+              <input id="k-path" placeholder="C:\Users\...\id_ed25519" />
+              <button id="k-browse" type="button">Browse</button>
+            </span>
+          </label>
+        </div>
+        <p class="hint" data-kind="generate">The key is created without a passphrase and stays on this machine. Copy its public key to the server afterwards.</p>
+        <p class="hint" data-kind="paste">In Termius: Keychain, open the key, copy the private key, paste it here.</p>
+        <p class="hint" data-kind="file">The file is copied into the keychain; the original is left untouched.</p>
+        <p id="key-message" role="alert"></p>
+        <menu>
+          <span class="spacer"></span>
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="save" class="primary">Add key</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="host-key">
+      <form method="dialog">
+        <h2>Unknown host</h2>
+        <p><strong id="host-key-name"></strong> is not in <code>known_hosts</code>. Check that this fingerprint is really its own before accepting.</p>
+        <pre id="fingerprint"></pre>
+        <menu>
+          <span class="spacer"></span>
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="trust" class="primary">Trust and connect</button>
+        </menu>
+      </form>
+    </dialog>
+  </body>
+</html>

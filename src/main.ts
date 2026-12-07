@@ -1,0 +1,1503 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+
+import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
+import { type FilesView, mountFiles } from "./files";
+import { mountSettings, onTheme, terminalTheme } from "./settings";
+
+type HostAuth = { kind: "password" } | { kind: "key"; path: string };
+
+interface KeyInfo {
+  name: string;
+  path: string;
+  algorithm: string;
+  public: string;
+  fingerprint: string;
+  encrypted: boolean;
+}
+
+interface Host {
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  user: string;
+  group: string;
+  color: string;
+  auth: HostAuth;
+}
+
+type ConnectError =
+  | { kind: "unknownHost"; fingerprint: string }
+  | { kind: "hostKeyChanged"; line: number }
+  | { kind: "authFailed" }
+  | { kind: "other"; message: string };
+
+/** A pane: a terminal, files (`files`), or a picker while both are null. */
+interface Pane {
+  tab: Tab;
+  el: HTMLElement;
+  title: HTMLElement;
+  body: HTMLElement;
+  host: Host | null;
+  term: Terminal | null;
+  files: FilesView | null;
+  history: HTMLElement | null;
+  observer: ResizeObserver | null;
+  sessionId: number | null;
+  connecting: boolean;
+}
+
+/** A tab: its root holds one pane, or a tree of splits of panes. */
+interface Tab {
+  /** An SFTP tab only ever offers files; an SSH tab offers terminals, and files beside them. */
+  kind: "ssh" | "sftp";
+  handle: HTMLElement;
+  label: HTMLButtonElement;
+  root: HTMLElement;
+  focused: Pane | null;
+  group: Group | null;
+}
+
+/** A named, coloured run of neighbouring tabs, as in a browser. Collapsed, it hides their handles. */
+interface Group {
+  name: string;
+  color: string;
+  collapsed: boolean;
+}
+
+// ---------------------------------------------------------------- hosts
+
+const search = byId<HTMLInputElement>("search");
+const hostList = byId("hosts");
+let hosts: Host[] = [];
+let hostsError = "";
+
+async function refreshHosts(): Promise<void> {
+  try {
+    hosts = await invoke<Host[]>("hosts_list");
+    hostsError = "";
+  } catch (error) {
+    hosts = [];
+    hostsError = String(error);
+  }
+  renderHosts();
+  renderKeys();
+  // Open panes follow the list: pickers refreshed, hosts renamed.
+  for (const pane of paneByEl.values()) {
+    if (isEmpty(pane)) {
+      showPicker(pane);
+      continue;
+    }
+    if (pane.host === null) continue;
+    const current = hosts.find((host) => host.id === pane.host!.id);
+    if (current) {
+      pane.host = current;
+      pane.title.textContent = paneName(pane);
+    }
+  }
+  tabs.forEach(updateTab);
+}
+
+/** Coloured tile; the colour is a key (`data-color`), never a CSS value taken from data. */
+function tile(className: string, glyph: "server" | "terminal" | "key" | "folder", color: string): HTMLElement {
+  const node = el("span", { className }, icon(glyph));
+  node.dataset.color = color;
+  return node;
+}
+
+/** What a click on a host opens from the home page: a terminal (Hosts) or its files (SFTP). */
+let homeMode: "ssh" | "sftp" = "ssh";
+
+function hostRow(host: Host): HTMLElement {
+  const address = `${host.user}@${host.address}${host.port === 22 ? "" : `:${host.port}`}`;
+  const sftp = homeMode === "sftp";
+  const open = el(
+    "button",
+    { type: "button", className: "host-open", title: `${sftp ? "Files" : "Terminal"}: ${address}`, onclick: () => (sftp ? openFiles(host) : openHost(host)) },
+    tile("host-tile", sftp ? "folder" : "server", host.color),
+    el("strong", { textContent: host.name }),
+    el("span", { className: "host-target", textContent: `${sftp ? "sftp" : "ssh"}, ${host.user}` }),
+  );
+  if (sftp) return el("div", { className: "host" }, open);
+  const edit = iconButton(`Edit ${host.name}`, "pencil", () => editHost(host));
+  edit.classList.add("host-edit");
+  return el("div", { className: "host" }, open, edit);
+}
+
+/** SFTP page only: the local disk on both sides, to pick a server later from a pane. */
+function localRow(): HTMLElement {
+  return el(
+    "div",
+    { className: "host" },
+    el(
+      "button",
+      { type: "button", className: "host-open", title: "Local disk on the left, a server to pick on the right", onclick: openLocalFiles },
+      tile("host-tile", "folder", "grey"),
+      el("strong", { textContent: "Local files" }),
+      el("span", { className: "host-target", textContent: "this computer" }),
+    ),
+  );
+}
+
+function renderHosts(): void {
+  const query = search.value.trim().toLowerCase();
+  const shown = hosts
+    .filter((host) => [host.name, host.address, host.user, host.group].some((text) => text.toLowerCase().includes(query)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  byId("host-count").textContent = hosts.length > 0 ? String(hosts.length) : "";
+
+  if (hostsError || (hosts.length > 0 && shown.length === 0)) {
+    hostList.replaceChildren(el("p", { className: "hint", textContent: hostsError || "No results." }));
+    return;
+  }
+  if (hosts.length === 0 && homeMode === "ssh") {
+    hostList.replaceChildren(
+      el(
+        "div",
+        { className: "blank" },
+        el("strong", { textContent: "No hosts yet" }),
+        el("p", { textContent: "Add your first server, or import the file exported from another machine." }),
+        el("button", { type: "button", textContent: "New host", onclick: () => editHost(null) }),
+      ),
+    );
+    return;
+  }
+
+  const groups = new Map<string, Host[]>();
+  for (const host of shown) groups.set(host.group, [...(groups.get(host.group) ?? []), host]);
+  // Hosts without a group come last.
+  const names = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  const titled = names.some((name) => name !== "");
+  hostList.replaceChildren(
+    ...names.flatMap((name) => [
+      el("h2", { textContent: titled ? name || "Ungrouped" : "Hosts" }),
+      el("div", { className: "host-grid" }, ...groups.get(name)!.map(hostRow)),
+    ]),
+    ...(homeMode === "sftp" ? [el("h2", { textContent: "This computer" }), el("div", { className: "host-grid" }, localRow())] : []),
+  );
+}
+
+// --------------------------------------------------------------- keychain
+
+const keyList = byId("keys");
+const keyDialog = byId<HTMLDialogElement>("key-dialog");
+const keyMessage = byId("key-message");
+const keyKind = byId<HTMLSelectElement>("k-kind");
+let keys: KeyInfo[] = [];
+let keysError = "";
+
+const usersOf = (key: KeyInfo) => hosts.filter((host) => host.auth.kind === "key" && host.auth.path === key.path);
+
+async function refreshKeys(): Promise<void> {
+  try {
+    keys = await invoke<KeyInfo[]>("keys_list");
+    keysError = "";
+  } catch (error) {
+    keys = [];
+    keysError = String(error);
+  }
+  renderKeys();
+}
+
+function keyRow(key: KeyInfo): HTMLElement {
+  const users = usersOf(key);
+  const kind = key.algorithm ? key.algorithm.replace("ssh-", "") : "encrypted";
+  const names = users.map((host) => host.name).join(", ");
+  const usage = users.length === 0 ? "not assigned" : users.length === 1 ? names : `${users.length} hosts`;
+  const copy = iconButton(`Copy the public key of ${key.name}`, "copy", async () => {
+    await navigator.clipboard.writeText(key.public);
+    copy.title = "Public key copied";
+    copy.classList.add("done");
+  });
+  copy.classList.add("host-files");
+  copy.disabled = key.public === "";
+  // Two clicks to delete: the first one asks for confirmation.
+  const remove = iconButton(`Delete ${key.name}`, "trash", async () => {
+    if (!remove.classList.contains("confirm")) {
+      remove.classList.add("confirm");
+      remove.title = `Click again to delete ${key.name}`;
+      return;
+    }
+    try {
+      await invoke("key_delete", { name: key.name });
+      await refreshKeys();
+    } catch (error) {
+      keysError = String(error);
+      renderKeys();
+      keysError = "";
+    }
+  });
+  remove.classList.add("host-edit");
+  return el(
+    "div",
+    { className: "host key", title: [key.fingerprint, names].filter(Boolean).join("\n") },
+    el(
+      "div",
+      { className: "host-open" },
+      tile("host-tile", "key", "grey"),
+      el("strong", { textContent: key.name }),
+      el("span", { className: "host-target", textContent: `${kind}, ${usage}` }),
+    ),
+    copy,
+    remove,
+  );
+}
+
+function renderKeys(): void {
+  const query = search.value.trim().toLowerCase();
+  const shown = keys.filter((key) => key.name.toLowerCase().includes(query));
+  byId("key-count").textContent = keys.length > 0 ? String(keys.length) : "";
+  const nodes: HTMLElement[] = [];
+  if (keysError) nodes.push(el("p", { className: "hint error", role: "alert", textContent: keysError }));
+  if (keys.length === 0) {
+    nodes.push(
+      el(
+        "div",
+        { className: "blank" },
+        el("strong", { textContent: "No keys yet" }),
+        el("p", { textContent: "Generate a key, paste one copied from Termius, or import a key file. Then pick it in a host." }),
+        el("button", { type: "button", textContent: "New key", onclick: newKey }),
+      ),
+    );
+  } else if (shown.length === 0) {
+    nodes.push(el("p", { className: "hint", textContent: "No results." }));
+  } else {
+    nodes.push(el("h2", { textContent: "Keys" }), el("div", { className: "host-grid" }, ...shown.map(keyRow)));
+  }
+  keyList.replaceChildren(...nodes);
+}
+
+function syncKeyFields(): void {
+  for (const node of keyDialog.querySelectorAll<HTMLElement>("[data-kind]")) node.hidden = node.dataset.kind !== keyKind.value;
+}
+
+function newKey(): void {
+  for (const id of ["k-name", "k-text", "k-path"]) byId<HTMLInputElement>(id).value = "";
+  keyMessage.textContent = "";
+  syncKeyFields();
+  keyDialog.showModal();
+}
+
+keyKind.addEventListener("change", syncKeyFields);
+byId("new-key").addEventListener("click", newKey);
+
+byId("k-browse").addEventListener("click", async () => {
+  const picked = await open({ multiple: false, title: "Private key file" });
+  if (typeof picked !== "string") return;
+  byId<HTMLInputElement>("k-path").value = picked;
+  const name = byId<HTMLInputElement>("k-name");
+  if (name.value === "") name.value = picked.split(/[\\/]/).pop()!;
+});
+
+byId("key-form").addEventListener("submit", async (event) => {
+  if ((event.submitter as HTMLButtonElement | null)?.value !== "save") return;
+  event.preventDefault();
+  const name = byId<HTMLInputElement>("k-name").value.trim();
+  try {
+    if (keyKind.value === "generate") await invoke("key_generate", { name });
+    else if (keyKind.value === "paste") await invoke("key_add", { name, text: byId<HTMLTextAreaElement>("k-text").value });
+    else await invoke("key_add", { name, path: byId<HTMLInputElement>("k-path").value.trim() });
+    keyDialog.close();
+    await refreshKeys();
+  } catch (error) {
+    keyMessage.textContent = String(error);
+  }
+});
+
+/** Sidebar: the home page shows the hosts, the keychain or the settings. */
+function showSection(section: "hosts" | "keys" | "settings"): void {
+  const onKeys = section === "keys";
+  hostList.hidden = byId("new-host").hidden = section !== "hosts";
+  keyList.hidden = byId("new-key").hidden = !onKeys;
+  byId("settings").hidden = !(byId("home-bar").hidden = section === "settings");
+  for (const each of ["hosts", "keys", "settings"]) byId(`nav-${each}`).toggleAttribute("aria-current", each === section);
+  search.placeholder = onKeys ? "Search keys" : "Search hosts, addresses, groups";
+  search.value = "";
+  renderHosts();
+  renderKeys();
+}
+
+for (const section of ["hosts", "keys", "settings"] as const) byId(`nav-${section}`).addEventListener("click", () => showHomeAs("ssh", section));
+
+// The sidebar stays beside sessions too; the menu button of the title bar hides it, and the choice is kept.
+const sidebar = byId("sidebar");
+const menuToggle = byId("menu-toggle");
+function showSidebar(shown: boolean): void {
+  sidebar.hidden = !shown;
+  menuToggle.ariaExpanded = String(shown);
+  menuToggle.ariaLabel = shown ? "Hide sidebar" : "Show sidebar";
+  localStorage.setItem("amarre.sidebar", shown ? "shown" : "hidden");
+}
+menuToggle.addEventListener("click", () => showSidebar(sidebar.hidden !== false));
+showSidebar(localStorage.getItem("amarre.sidebar") !== "hidden");
+mountSettings(byId("settings"));
+
+// ------------------------------------------------------------ host form
+
+const hostDialog = byId<HTMLDialogElement>("host-dialog");
+const hostForm = byId<HTMLFormElement>("host-form");
+const formError = byId("form-error");
+const deleteButton = byId<HTMLButtonElement>("delete-host");
+const field = {
+  name: byId<HTMLInputElement>("f-name"),
+  address: byId<HTMLInputElement>("f-address"),
+  port: byId<HTMLInputElement>("f-port"),
+  user: byId<HTMLInputElement>("f-user"),
+  group: byId<HTMLInputElement>("f-group"),
+  auth: byId<HTMLSelectElement>("f-auth"),
+  password: byId<HTMLInputElement>("f-password"),
+  key: byId<HTMLSelectElement>("f-key"),
+  keyPath: byId<HTMLInputElement>("f-key-path"),
+  passphrase: byId<HTMLInputElement>("f-passphrase"),
+};
+let editing: Host | null = null;
+
+function syncAuthFields(): void {
+  for (const label of hostForm.querySelectorAll<HTMLElement>("[data-auth]")) {
+    // The file path only shows for a key kept outside the keychain.
+    label.hidden = label.dataset.auth !== field.auth.value || (label.dataset.custom !== undefined && field.key.value !== "");
+  }
+}
+
+function editHost(host: Host | null): void {
+  editing = host;
+  byId("host-title").textContent = host ? `Edit ${host.name}` : "New host";
+  field.name.value = host?.name ?? "";
+  field.address.value = host?.address ?? "";
+  field.port.value = String(host?.port ?? 22);
+  field.user.value = host?.user ?? "";
+  field.group.value = host?.group ?? "";
+  const colors = [...hostForm.querySelectorAll<HTMLInputElement>("[name=f-color]")];
+  (colors.find((radio) => radio.value === host?.color) ?? colors[0]).checked = true;
+  field.auth.value = host?.auth.kind ?? "password";
+  const path = host?.auth.kind === "key" ? host.auth.path : "";
+  field.key.replaceChildren(
+    ...keys.map((key) => el("option", { value: key.path, textContent: key.name })),
+    el("option", { value: "", textContent: "Other file..." }),
+  );
+  const stored = keys.some((key) => key.path === path);
+  // Without a key yet, the first one of the keychain is proposed; a key kept elsewhere stays as a file.
+  field.key.value = stored ? path : path === "" ? (keys[0]?.path ?? "") : "";
+  field.keyPath.value = stored ? "" : path;
+  field.password.value = "";
+  field.passphrase.value = "";
+  field.password.placeholder = host?.auth.kind === "password" ? "unchanged if empty" : "";
+  field.passphrase.placeholder = host?.auth.kind === "key" ? "unchanged if empty" : "if the key has one";
+  byId("groups").replaceChildren(
+    ...[...new Set(hosts.map((known) => known.group).filter(Boolean))].map((group) => el("option", { value: group })),
+  );
+  deleteButton.hidden = host === null;
+  deleteButton.textContent = "Delete";
+  formError.textContent = "";
+  syncAuthFields();
+  hostDialog.showModal();
+}
+
+hostForm.addEventListener("submit", async (event) => {
+  // "Cancel" closes the dialog by itself (method="dialog").
+  if ((event.submitter as HTMLButtonElement | null)?.value !== "save") return;
+  event.preventDefault();
+
+  const kind = field.auth.value as HostAuth["kind"];
+  const secretField = kind === "password" ? field.password : field.passphrase;
+  const kindChanged = editing !== null && editing.auth.kind !== kind;
+  if (kind === "password" && secretField.value === "" && (editing === null || kindChanged)) {
+    formError.textContent = "Password required";
+    return;
+  }
+  // Empty field: secret unchanged, unless the authentication type changes (the old one is then erased).
+  const secret = secretField.value !== "" ? secretField.value : kindChanged ? "" : null;
+  const host: Host = {
+    id: editing?.id ?? crypto.randomUUID(),
+    name: field.name.value.trim(),
+    address: field.address.value.trim(),
+    port: Number(field.port.value),
+    user: field.user.value.trim(),
+    group: field.group.value.trim(),
+    color: hostForm.querySelector<HTMLInputElement>("[name=f-color]:checked")!.value,
+    auth: kind === "password" ? { kind } : { kind, path: field.key.value || field.keyPath.value.trim() },
+  };
+  try {
+    await invoke("host_save", { host, secret });
+    hostDialog.close();
+    await refreshHosts();
+  } catch (error) {
+    formError.textContent = String(error);
+  }
+});
+
+// Two clicks to delete: the first one asks for confirmation.
+deleteButton.addEventListener("click", async () => {
+  if (editing === null) return;
+  if (deleteButton.textContent === "Delete") {
+    deleteButton.textContent = "Confirm deletion";
+    return;
+  }
+  try {
+    await invoke("host_delete", { id: editing.id });
+    hostDialog.close();
+    await refreshHosts();
+  } catch (error) {
+    formError.textContent = String(error);
+  }
+});
+
+byId("browse").addEventListener("click", async () => {
+  const picked = await open({ multiple: false, title: "Private key file" });
+  if (typeof picked === "string") field.keyPath.value = picked;
+});
+
+field.auth.addEventListener("change", syncAuthFields);
+field.key.addEventListener("change", syncAuthFields);
+byId("new-host").addEventListener("click", () => editHost(null));
+search.addEventListener("input", () => {
+  renderHosts();
+  renderKeys();
+});
+
+// ------------------------------------------------------ import and export
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+const AMARRE_FILES = [{ name: "Amarre export", extensions: ["amarre", "json"] }];
+
+const exportDialog = byId<HTMLDialogElement>("export-dialog");
+const exportMessage = byId("export-message");
+const exportKind = byId<HTMLSelectElement>("x-kind");
+const exportPath = byId<HTMLInputElement>("x-path");
+
+function say(target: HTMLElement, text: string, done = false): void {
+  target.textContent = text;
+  target.classList.toggle("done", done);
+}
+
+function syncExportFields(): void {
+  for (const node of exportDialog.querySelectorAll<HTMLElement>("[data-kind]")) node.hidden = node.dataset.kind !== exportKind.value;
+}
+
+byId("export-hosts").addEventListener("click", () => {
+  for (const id of ["x-passphrase", "x-confirm", "x-path"]) byId<HTMLInputElement>(id).value = "";
+  say(exportMessage, "");
+  syncExportFields();
+  exportDialog.showModal();
+});
+exportKind.addEventListener("change", syncExportFields);
+
+byId("x-browse").addEventListener("click", async () => {
+  const full = exportKind.value === "full";
+  const picked = await save({
+    title: "Export file",
+    defaultPath: full ? "hosts.amarre" : "hosts.json",
+    filters: [{ name: "Amarre export", extensions: [full ? "amarre" : "json"] }],
+  });
+  if (picked) exportPath.value = picked;
+});
+
+byId("export-form").addEventListener("submit", async (event) => {
+  if ((event.submitter as HTMLButtonElement | null)?.value !== "run") return;
+  event.preventDefault();
+  const full = exportKind.value === "full";
+  const passphrase = byId<HTMLInputElement>("x-passphrase").value;
+  if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, "The two passphrases differ");
+  say(exportMessage, "Exporting", true);
+  try {
+    const result = await invoke<{ hosts: number; secrets: number; keys: number; missing: string[] }>("bundle_export", {
+      path: exportPath.value.trim(),
+      passphrase: full ? passphrase : null,
+    });
+    const content = full ? `, ${plural(result.secrets, "secret", "secrets")}, ${plural(result.keys, "key", "keys")}` : ", no secrets";
+    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
+  } catch (error) {
+    say(exportMessage, String(error));
+  }
+});
+
+const importDialog = byId<HTMLDialogElement>("import-dialog");
+const importMessage = byId("import-message");
+const importPath = byId<HTMLInputElement>("i-path");
+const importPassphrase = byId<HTMLInputElement>("i-passphrase");
+const importKind = byId<HTMLSelectElement>("i-kind");
+
+function syncImportFields(): void {
+  for (const node of importDialog.querySelectorAll<HTMLElement>("[data-kind]")) node.hidden = node.dataset.kind !== importKind.value;
+  importPath.required = importKind.value === "amarre";
+  importPath.placeholder = importKind.value === "amarre" ? "" : "~/.ssh/config";
+}
+importKind.addEventListener("change", syncImportFields);
+
+byId("import-hosts").addEventListener("click", () => {
+  importPath.value = importPassphrase.value = "";
+  say(importMessage, "");
+  syncImportFields();
+  importDialog.showModal();
+});
+
+byId("i-browse").addEventListener("click", async () => {
+  const picked = await open({ multiple: false, title: "File to import", filters: importKind.value === "amarre" ? AMARRE_FILES : [] });
+  if (typeof picked === "string") importPath.value = picked;
+});
+
+byId("import-form").addEventListener("submit", async (event) => {
+  if ((event.submitter as HTMLButtonElement | null)?.value !== "run") return;
+  event.preventDefault();
+  say(importMessage, "Importing", true);
+  if (importKind.value === "config") {
+    try {
+      const result = await invoke<{ added: number; skipped: number; passwords: number }>("ssh_config_import", { path: importPath.value.trim() || null });
+      const todo = result.passwords > 0 ? ` ${plural(result.passwords, "host needs", "hosts need")} a password: edit to set it.` : "";
+      say(importMessage, `Imported: ${plural(result.added, "host added", "hosts added")}, ${result.skipped} already known.${todo}`, true);
+      await refreshHosts();
+    } catch (error) {
+      say(importMessage, String(error));
+    }
+    return;
+  }
+  try {
+    const result = await invoke<{ added: number; updated: number; secrets: number; keys: number }>("bundle_import", {
+      path: importPath.value.trim(),
+      passphrase: importPassphrase.value || null,
+    });
+    const parts = [
+      plural(result.added, "host added", "hosts added"),
+      plural(result.updated, "updated", "updated"),
+      plural(result.secrets, "secret", "secrets"),
+      plural(result.keys, "key", "keys"),
+    ];
+    say(importMessage, `Imported: ${parts.join(", ")}.`, true);
+    await refreshKeys();
+    await refreshHosts();
+  } catch (caught) {
+    const error = caught as { kind: string; message?: string };
+    const text =
+      error.kind === "passphraseRequired"
+        ? "This file is encrypted: enter its passphrase"
+        : error.kind === "wrongPassphrase"
+          ? "Wrong passphrase"
+          : (error.message ?? String(caught));
+    say(importMessage, text);
+    if (error.kind !== "other") importPassphrase.focus();
+  }
+});
+
+// --------------------------------------------------- unknown fingerprint
+
+const hostKeyDialog = byId<HTMLDialogElement>("host-key");
+let trustQueue: Promise<unknown> = Promise.resolve();
+
+/** One question at a time, even when several panes connect together. */
+function askTrust(host: Host, fingerprint: string): Promise<boolean> {
+  const answer = trustQueue.then(
+    () =>
+      new Promise<boolean>((resolve) => {
+        byId("host-key-name").textContent = host.name;
+        byId("fingerprint").textContent = fingerprint;
+        hostKeyDialog.returnValue = "cancel";
+        hostKeyDialog.addEventListener("close", () => resolve(hostKeyDialog.returnValue === "trust"), { once: true });
+        hostKeyDialog.showModal();
+      }),
+  );
+  trustQueue = answer;
+  return answer;
+}
+
+// ---------------------------------------------------------------- panes
+
+type Direction = "row" | "column";
+
+/** Smallest size of a pane while resizing, in pixels. */
+const MIN_PANE = 80;
+
+const tabBar = byId("tabs");
+const roots = byId("roots");
+const tabs: Tab[] = [];
+const paneByEl = new Map<HTMLElement, Pane>();
+let active: Tab | null = null;
+
+const panesOf = (tab: Tab) => [...tab.root.querySelectorAll<HTMLElement>(".leaf")].map((node) => paneByEl.get(node)!);
+
+function describe(error: ConnectError): string {
+  if (typeof error === "string") return error;
+  switch (error.kind) {
+    case "authFailed":
+      return "Authentication refused";
+    case "hostKeyChanged":
+      return `Server key changed (known_hosts line ${error.line}): connection refused`;
+    case "unknownHost":
+      return "Connection cancelled: host not trusted";
+    case "other":
+      return error.message;
+  }
+}
+
+function setState(pane: Pane, state: "connecting" | "connected" | "closed"): void {
+  pane.el.dataset.state = state;
+}
+
+function note(pane: Pane, text: string): void {
+  pane.term?.write(`\r\n\x1b[33m${text}\x1b[0m\r\n\x1b[2mPress Enter to reconnect\x1b[0m\r\n`);
+}
+
+/** Where the output of a session lands in this window. */
+function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { closed: string }> {
+  const onEvent = new Channel<ArrayBuffer | { closed: string }>();
+  onEvent.onmessage = (message) => {
+    if (message instanceof ArrayBuffer) {
+      term.write(new Uint8Array(message));
+    } else {
+      pane.sessionId = null;
+      setState(pane, "closed");
+      note(pane, message.closed);
+    }
+  };
+  return onEvent;
+}
+
+/** Takes over a session opened by another window: its recent output is replayed, then it goes on live. */
+async function attach(pane: Pane, sessionId: number): Promise<void> {
+  const term = pane.term!;
+  try {
+    await invoke("ssh_attach", { id: sessionId, onEvent: sessionChannel(pane, term) });
+    pane.sessionId = sessionId;
+    setState(pane, "connected");
+    // This terminal may not have the size of the one left behind.
+    invoke("ssh_resize", { id: sessionId, cols: term.cols, rows: term.rows });
+  } catch (error) {
+    setState(pane, "closed");
+    note(pane, String(error));
+  }
+}
+
+async function connect(pane: Pane, trustFingerprint: string | null = null): Promise<void> {
+  const { host, term } = pane;
+  if (host === null || term === null) return;
+  pane.connecting = true;
+  setState(pane, "connecting");
+
+  const onEvent = sessionChannel(pane, term);
+
+  try {
+    const sessionId = await invoke<number>("ssh_connect", {
+      hostId: host.id,
+      cols: term.cols,
+      rows: term.rows,
+      trustFingerprint,
+      onEvent,
+    });
+    if (!paneByEl.has(pane.el)) {
+      // Pane closed while connecting.
+      invoke("ssh_close", { id: sessionId });
+      return;
+    }
+    pane.sessionId = sessionId;
+    setState(pane, "connected");
+  } catch (caught) {
+    const error = caught as ConnectError;
+    if (error.kind === "unknownHost" && paneByEl.has(pane.el) && (await askTrust(host, error.fingerprint))) {
+      return connect(pane, error.fingerprint);
+    }
+    setState(pane, "closed");
+    note(pane, describe(error));
+  } finally {
+    pane.connecting = false;
+  }
+}
+
+function updateTab(tab: Tab): void {
+  const all = panesOf(tab);
+  const others = all.length - 1;
+  // Name of the focused pane, or failing that of the tab's first terminal.
+  const named = [tab.focused, ...all].find((pane) => pane && !isEmpty(pane));
+  const name = named ? paneName(named) : "New tab";
+  tab.label.textContent = others > 0 ? `${name} +${others}` : name;
+  tab.handle.querySelector<HTMLElement>(".tab-tile")!.dataset.color = named?.host?.color ?? "";
+}
+
+function focusPane(pane: Pane): void {
+  const tab = pane.tab;
+  if (tab.focused === pane) return;
+  tab.focused = pane;
+  for (const other of panesOf(tab)) other.el.classList.toggle("focused", other === pane);
+  updateTab(tab);
+}
+
+/** Creates an empty pane, outside the document: the caller inserts it, then calls `showPicker` or `startTerminal`. */
+function createPane(tab: Tab): Pane {
+  const title = el("span", { className: "leaf-title" });
+  const body = el("div", { className: "leaf-body" });
+  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, sessionId: null, connecting: false };
+  const historyButton = iconButton("Command history", "history", () => toggleHistory(pane));
+  historyButton.classList.add("leaf-history");
+  historyButton.hidden = true;
+  pane.el = el(
+    "section",
+    { className: "leaf" },
+    el(
+      "header",
+      {},
+      title,
+      historyButton,
+      iconButton("Split right", "right", () => splitPane(pane, "row")),
+      iconButton("Split down", "down", () => splitPane(pane, "column")),
+      iconButton("Maximize or restore", "max", () => toggleMax(pane)),
+      iconButton("Close pane", "close", () => closePane(pane)),
+    ),
+    body,
+  );
+  pane.el.style.flexGrow = "1";
+  pane.el.addEventListener("pointerdown", () => focusPane(pane), true);
+  pane.el.addEventListener("focusin", () => focusPane(pane));
+  paneByEl.set(pane.el, pane);
+  return pane;
+}
+
+const isEmpty = (pane: Pane) => pane.host === null && pane.files === null;
+
+function paneName(pane: Pane): string {
+  if (pane.files === null) return pane.host?.name ?? "New pane";
+  return pane.host ? `${pane.host.name}: files` : "Local files";
+}
+
+/** Empty pane: host cards. An SSH tab chooses between terminal and files; an SFTP tab only has files. */
+function showPicker(pane: Pane, mode: "terminal" | "files" = pane.tab.kind === "sftp" ? "files" : "terminal"): void {
+  pane.title.textContent = "New pane";
+  const files = mode === "files";
+  const card = (label: string, glyph: "server" | "folder", color: string, name: string, detail: string, onclick: () => void) =>
+    el(
+      "button",
+      { type: "button", className: "host-open pick", ariaLabel: label, onclick },
+      tile("host-tile", glyph, color),
+      el("strong", { textContent: name }),
+      el("span", { className: "host-target", textContent: detail }),
+    );
+  const cards = [...hosts]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((host) =>
+      files
+        ? card(`Files of ${host.name}`, "folder", host.color, host.name, `sftp, ${host.user}`, () => startFiles(pane, host))
+        : card(`Terminal on ${host.name}`, "server", host.color, host.name, `ssh, ${host.user}`, () => startTerminal(pane, host)),
+    );
+  if (files) cards.push(card("Local files", "folder", "grey", "Local files", "this computer", () => startFiles(pane, null)));
+  const choice = (label: string, value: "terminal" | "files") =>
+    el("button", { type: "button", textContent: label, ariaPressed: String(mode === value), onclick: () => showPicker(pane, value) });
+  pane.body.replaceChildren(
+    el(
+      "div",
+      { className: "picker" },
+      ...(pane.tab.kind === "sftp" ? [] : [el("div", { className: "segmented", role: "group", ariaLabel: "What to open" }, choice("Terminal", "terminal"), choice("Files", "files"))]),
+      cards.length > 0 ? el("div", { className: "pick-grid" }, ...cards) : el("p", { className: "hint", textContent: "No hosts yet." }),
+    ),
+  );
+}
+
+// ------------------------------------------------------------- history
+
+/** Side panel of a terminal: the account's past commands. A click types one at the prompt, without running it. */
+async function toggleHistory(pane: Pane): Promise<void> {
+  if (pane.history) {
+    pane.history.remove();
+    pane.history = null;
+    pane.term?.focus();
+    return;
+  }
+  if (pane.host === null || pane.term === null) return;
+  const filter = el("input", { type: "search", placeholder: "Filter history", ariaLabel: "Filter history" });
+  const list = el("div", { className: "history-list" });
+  const panel = (pane.history = el("aside", { className: "history" }, filter, list));
+  pane.body.append(panel);
+
+  let commands: string[] = [];
+  const render = (note = "") => {
+    const typed = filter.value.trim().toLowerCase();
+    const shown = commands.filter((command) => command.toLowerCase().includes(typed));
+    if (note || shown.length === 0) return list.replaceChildren(el("p", { className: "hint", textContent: note || "No commands." }));
+    list.replaceChildren(
+      ...shown.map((command) =>
+        el("button", {
+          type: "button",
+          textContent: command,
+          title: command,
+          onclick: () => {
+            // No line ending: the command waits at the prompt for the user to edit or run it.
+            if (pane.sessionId !== null) invoke("ssh_write", { id: pane.sessionId, data: command });
+            pane.term?.focus();
+          },
+        }),
+      ),
+    );
+  };
+  filter.addEventListener("input", () => render());
+  render("Loading history");
+  try {
+    commands = await invoke<string[]>("ssh_history", { hostId: pane.host.id });
+    render();
+  } catch (error) {
+    render(describe(error as ConnectError));
+  }
+}
+
+function startFiles(pane: Pane, host: Host | null, path?: string): void {
+  pane.host = host;
+  pane.files = mountFiles(pane.body, {
+    host,
+    path,
+    askTrust: (fingerprint) => askTrust(host!, fingerprint),
+    describe: (error) => describe(error as ConnectError),
+    onState: (state) => setState(pane, state),
+  });
+  pane.title.textContent = paneName(pane);
+  updateTab(pane.tab);
+}
+
+/** `session`: absent connects; a number takes over that live session; null shows a terminal already disconnected. */
+function startTerminal(pane: Pane, host: Host, session?: number | null): void {
+  const term = new Terminal({
+    fontFamily: '"Cascadia Mono", Consolas, monospace',
+    fontSize: 14,
+    cursorBlink: true,
+    theme: terminalTheme(),
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  const screen = el("div", { className: "screen" });
+  pane.body.replaceChildren(screen);
+  pane.el.querySelector<HTMLElement>(".leaf-history")!.hidden = false;
+  term.open(screen);
+  if (screen.offsetParent !== null) fit.fit();
+
+  pane.host = host;
+  pane.term = term;
+  pane.title.textContent = host.name;
+  // Follows any size change: window, moved divider, tab shown again.
+  pane.observer = new ResizeObserver(() => {
+    if (screen.offsetParent !== null) fit.fit();
+  });
+  pane.observer.observe(screen);
+
+  term.onData((data) => {
+    if (pane.sessionId !== null) invoke("ssh_write", { id: pane.sessionId, data });
+    else if (data === "\r" && !pane.connecting) connect(pane);
+  });
+  term.onResize(({ cols, rows }) => {
+    if (pane.sessionId !== null) invoke("ssh_resize", { id: pane.sessionId, cols, rows });
+  });
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown" || !event.ctrlKey) return true;
+    const key = event.key.toLowerCase();
+    // Ctrl+C copies when there is a selection, otherwise it goes to the server (interrupt).
+    if (key === "c" && term.hasSelection()) {
+      navigator.clipboard.writeText(term.getSelection());
+      term.clearSelection();
+      return false;
+    }
+    // Ctrl+V: xterm leaves it alone, the web view's native paste does the rest.
+    return key !== "v";
+  });
+
+  updateTab(pane.tab);
+  term.focus();
+  if (session === undefined) connect(pane);
+  else if (session !== null) attach(pane, session);
+  else {
+    setState(pane, "closed");
+    note(pane, "Disconnected");
+  }
+}
+
+function disposePane(pane: Pane): void {
+  if (pane.sessionId !== null) invoke("ssh_close", { id: pane.sessionId });
+  pane.files?.dispose();
+  pane.observer?.disconnect();
+  pane.term?.dispose();
+  paneByEl.delete(pane.el);
+}
+
+// --------------------------------------------------------------- splits
+
+function gutter(): HTMLElement {
+  const bar = el("div", { className: "gutter" });
+  bar.addEventListener("pointerdown", (down) => {
+    const before = bar.previousElementSibling as HTMLElement;
+    const after = bar.nextElementSibling as HTMLElement;
+    const horizontal = bar.parentElement!.dataset.direction === "row";
+    const size = (node: HTMLElement) => (horizontal ? node.offsetWidth : node.offsetHeight);
+    const position = (event: PointerEvent) => (horizontal ? event.clientX : event.clientY);
+    const start = size(before);
+    const total = start + size(after);
+    const grow = Number(before.style.flexGrow) + Number(after.style.flexGrow);
+    const origin = position(down);
+
+    const move = (event: PointerEvent) => {
+      const wanted = start + position(event) - origin;
+      const share = Math.min(Math.max(wanted, MIN_PANE), total - MIN_PANE) / total;
+      before.style.flexGrow = String(grow * share);
+      after.style.flexGrow = String(grow * (1 - share));
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      document.body.classList.remove("dragging");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    document.body.classList.add("dragging");
+    down.preventDefault();
+  });
+  return bar;
+}
+
+/** Lines up nodes (panes or splits) in equal shares, separated by draggable dividers. */
+function splitOf(direction: Direction, nodes: HTMLElement[]): HTMLElement {
+  const split = el("div", { className: "split" });
+  split.dataset.direction = direction;
+  split.style.flexGrow = "1";
+  for (const [index, node] of nodes.entries()) {
+    node.style.flexGrow = "1";
+    if (index > 0) split.append(gutter());
+    split.append(node);
+  }
+  return split;
+}
+
+function clearMax(tab: Tab): void {
+  tab.root.classList.remove("maximized");
+  for (const pane of panesOf(tab)) pane.el.classList.remove("max");
+}
+
+function toggleMax(pane: Pane): void {
+  const enlarge = !pane.el.classList.contains("max");
+  clearMax(pane.tab);
+  pane.el.classList.toggle("max", enlarge);
+  pane.tab.root.classList.toggle("maximized", enlarge);
+  pane.term?.focus();
+}
+
+function splitPane(pane: Pane, direction: Direction): void {
+  clearMax(pane.tab);
+  const fresh = createPane(pane.tab);
+  const parent = pane.el.parentElement!;
+  if (parent.dataset.direction === direction) {
+    // Same direction as the parent split: the pane shares its place with the new one.
+    const half = String(Number(pane.el.style.flexGrow) / 2);
+    pane.el.style.flexGrow = fresh.el.style.flexGrow = half;
+    pane.el.after(gutter(), fresh.el);
+  } else {
+    const split = splitOf(direction, []);
+    split.style.flexGrow = pane.el.style.flexGrow;
+    pane.el.replaceWith(split);
+    pane.el.style.flexGrow = "1";
+    split.append(pane.el, gutter(), fresh.el);
+  }
+  showPicker(fresh);
+  focusPane(fresh);
+}
+
+function closePane(pane: Pane): void {
+  const tab = pane.tab;
+  const parent = pane.el.parentElement!;
+  if (parent === tab.root) return closeTab(tab);
+
+  if (pane.el.classList.contains("max")) clearMax(tab);
+  disposePane(pane);
+  (pane.el.previousElementSibling ?? pane.el.nextElementSibling)!.remove(); // the neighbouring divider
+  pane.el.remove();
+  if (parent.children.length === 1) {
+    // A split with a single occupant has no reason to stay: the occupant takes its place.
+    const only = parent.firstElementChild as HTMLElement;
+    only.style.flexGrow = parent.style.flexGrow;
+    parent.replaceWith(only);
+  }
+  if (tab.focused === pane) {
+    tab.focused = null;
+    const next = panesOf(tab)[0];
+    focusPane(next);
+    next.term?.focus();
+  }
+  updateTab(tab);
+}
+
+/** Arranges all the panes of the tab in columns, or in two rows; fills up with empty panes. */
+function arrange(tab: Tab, layout: "columns" | "grid"): void {
+  clearMax(tab);
+  const existing = panesOf(tab);
+  const fresh: Pane[] = [];
+  while (existing.length + fresh.length < (layout === "grid" ? 4 : 2)) fresh.push(createPane(tab));
+  const nodes = [...existing, ...fresh].map((pane) => pane.el);
+  const perRow = layout === "grid" ? Math.ceil(nodes.length / 2) : nodes.length;
+  const rows = [nodes.slice(0, perRow), nodes.slice(perRow)]
+    .filter((row) => row.length > 0)
+    .map((row) => splitOf("row", row));
+  tab.root.replaceChildren(rows.length === 1 ? rows[0] : splitOf("column", rows));
+  for (const pane of fresh) showPicker(pane);
+  updateTab(tab);
+}
+
+// ------------------------------------------------------------------ tabs
+
+// ------------------------------------------------- tab order and groups
+
+/** Same hues as the host tiles: dark enough for white text on the group chip. */
+const GROUP_COLORS = ["#1a73b8", "#ce0056", "#0b6e4a", "#a85400", "#512da8", "#006d7d", "#b3261e", "#565a72"];
+const tabByHandle = new Map<HTMLElement, Tab>();
+let groupsMade = 0;
+/** True from the first real move of a drag until just after its release: the release must not count as a click. */
+let dragged = false;
+
+const membersOf = (group: Group) => tabs.filter((tab) => tab.group === group);
+
+/** The tab bar is rebuilt from `tabs`: a chip opens each group, whose tabs always sit side by side. */
+function renderTabBar(): void {
+  const nodes: HTMLElement[] = [];
+  let previous: Group | null = null;
+  for (const tab of tabs) {
+    if (tab.group !== null && tab.group !== previous) nodes.push(groupChip(tab.group));
+    previous = tab.group;
+    tab.handle.hidden = tab.group?.collapsed ?? false;
+    tab.handle.style.setProperty("--group", tab.group?.color ?? "transparent");
+    nodes.push(tab.handle);
+  }
+  tabBar.replaceChildren(...nodes);
+  saveSoon();
+}
+
+function groupChip(group: Group): HTMLElement {
+  const members = membersOf(group);
+  const chip = el("button", {
+    type: "button",
+    className: "tab-group",
+    textContent: group.collapsed ? `${group.name} ${members.length}` : group.name,
+    title: group.collapsed ? "Show the tabs of this group" : "Hide the tabs of this group",
+    onclick: () => {
+      if (dragged) return;
+      group.collapsed = !group.collapsed;
+      renderTabBar();
+    },
+  });
+  chip.style.setProperty("--group", group.color);
+  chip.addEventListener("pointerdown", (down) => startDrag(down, members, true));
+  chip.addEventListener("contextmenu", (event) =>
+    contextMenu(event, [
+      ["Rename group", () => renameGroup(group, chip)],
+      ["Ungroup", () => regroup(members, null)],
+      ...sendItems(members),
+      ["Close group", () => members.forEach(closeTab)],
+    ]),
+  );
+  return chip;
+}
+
+function renameGroup(group: Group, chip: HTMLElement): void {
+  const input = el("input", { className: "tab-group-name", value: group.name, ariaLabel: "Group name" });
+  chip.replaceWith(input);
+  input.select();
+  // Rebuilding the bar removes the field, which blurs it: the second call finds it gone.
+  const commit = () => {
+    if (!input.isConnected) return;
+    group.name = input.value.trim() || group.name;
+    renderTabBar();
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === "Escape") commit();
+  });
+  input.addEventListener("blur", commit);
+}
+
+/** Last tab of a group, leaving one tab aside. */
+function lastOf(group: Group, except?: Tab): Tab | undefined {
+  const members = membersOf(group).filter((tab) => tab !== except);
+  return members[members.length - 1];
+}
+
+/** Puts tabs in a group, after its last tab; or out of theirs, just after it. A group stays in one piece. */
+function regroup(moving: Tab[], group: Group | null): void {
+  for (const tab of moving) {
+    if (tab.group === group) continue;
+    const anchor = lastOf(group ?? tab.group!, tab);
+    tab.group = group;
+    if (anchor === undefined) continue;
+    tabs.splice(tabs.indexOf(tab), 1);
+    tabs.splice(tabs.indexOf(anchor) + 1, 0, tab);
+  }
+  renderTabBar();
+}
+
+function tabMenu(event: MouseEvent, tab: Tab): void {
+  const others = [...new Set(tabs.map((other) => other.group))].filter((group): group is Group => group !== null && group !== tab.group);
+  contextMenu(event, [
+    [
+      "Add to new group",
+      () => {
+        const group: Group = { name: `Group ${groupsMade + 1}`, color: GROUP_COLORS[groupsMade % GROUP_COLORS.length], collapsed: false };
+        groupsMade += 1;
+        const at = tabs.indexOf(tab);
+        tab.group = group;
+        // Stays where it is, unless that would cut another group in two.
+        const cut = tabs[at - 1]?.group ?? null;
+        if (cut !== null && cut === (tabs[at + 1]?.group ?? null)) {
+          tabs.splice(at, 1);
+          tabs.splice(tabs.indexOf(lastOf(cut)!) + 1, 0, tab);
+        }
+        renderTabBar();
+      },
+    ],
+    ...others.map((group): [string, () => void] => [`Move to ${group.name}`, () => regroup([tab], group)]),
+    ...(tab.group !== null ? ([["Remove from group", () => regroup([tab], null)]] as [string, () => void][]) : []),
+    ...sendItems([tab]),
+    ["Close tab", () => closeTab(tab)],
+  ]);
+}
+
+/**
+ * Drags tabs along the bar: one tab, or a whole group by its chip. The order follows the pointer live.
+ * A lone tab dropped between two tabs of a group joins it; dragged away from its own group, it leaves it.
+ */
+function startDrag(down: PointerEvent, moving: Tab[], asGroup: boolean): void {
+  if (down.button !== 0) return;
+  const origin = down.clientX;
+  const move = (event: PointerEvent) => {
+    if (!dragged && Math.abs(event.clientX - origin) < 6) return;
+    if (!dragged) {
+      // Keeps receiving the pointer outside the window, to drop tabs on another one.
+      try {
+        tabBar.setPointerCapture(event.pointerId);
+      } catch {
+        // No such pointer: the drag simply stays inside the window.
+      }
+      refreshWindows();
+    }
+    dragged = true;
+    document.body.classList.add("dragging-tabs");
+    const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".tab");
+    const target = over ? tabByHandle.get(over) : undefined;
+    if (!over || !target || moving.includes(target)) return;
+    const box = over.getBoundingClientRect();
+    const before = event.clientX < box.left + box.width / 2;
+    for (const tab of moving) tabs.splice(tabs.indexOf(tab), 1);
+    let at = tabs.indexOf(target) + (before ? 0 : 1);
+    if (asGroup && target.group !== null) {
+      // A group never lands inside another one: it goes to that group's edge.
+      const mates = membersOf(target.group);
+      at = before ? tabs.indexOf(mates[0]) : tabs.indexOf(mates[mates.length - 1]) + 1;
+    }
+    tabs.splice(at, 0, ...moving);
+    if (!asGroup) {
+      const tab = moving[0];
+      const [left, right] = [tabs[at - 1]?.group ?? null, tabs[at + 1]?.group ?? null];
+      tab.group = left !== null && left === right ? left : tab.group !== null && (tab.group === left || tab.group === right) ? tab.group : null;
+    }
+    renderTabBar();
+  };
+  const stop = (up: PointerEvent) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", stop);
+    document.body.classList.remove("dragging-tabs");
+    const outside = up.clientX < 0 || up.clientY < 0 || up.clientX > window.innerWidth || up.clientY > window.innerHeight;
+    if (dragged && outside) {
+      // Released over another Amarre window: the tabs go there. Anywhere else: a new window opens there.
+      const [x, y] = [up.screenX * devicePixelRatio, up.screenY * devicePixelRatio];
+      const over = otherWindows.find((other) => x >= other.x && x < other.x + other.width && y >= other.y && y < other.y + other.height);
+      sendTabs(moving, over?.label ?? null, { x: up.screenX - 120, y: up.screenY - 16 });
+    }
+    setTimeout(() => (dragged = false));
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop);
+}
+
+// ------------------------------------------- moving tabs to another window
+
+/** A tab as another window can rebuild it: its panes and splits, and the live sessions to take over. */
+type Shape = { grow: string } & (
+  | { direction: Direction; children: Shape[] }
+  | { pane: "empty" }
+  | { pane: "terminal"; hostId: string; sessionId: number | null }
+  | { pane: "files"; hostId: string | null; path: string }
+);
+
+interface Moved {
+  tabs: { kind: Tab["kind"]; shape: Shape }[];
+  group: { name: string; color: string; collapsed?: boolean } | null;
+}
+
+interface WindowInfo {
+  label: string;
+  current: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The other Amarre windows, as of the last look: enough to fill a menu without waiting. */
+let otherWindows: WindowInfo[] = [];
+
+async function refreshWindows(): Promise<void> {
+  otherWindows = (await invoke<WindowInfo[]>("windows_list")).filter((other) => !other.current);
+}
+
+const windowName = (label: string) => (label === "main" ? "main window" : `window ${label.slice(2)}`);
+
+function sendItems(moving: Tab[]): [string, () => void][] {
+  return [
+    ["Send to new window", () => sendTabs(moving, null)],
+    ...otherWindows.map((other): [string, () => void] => [`Send to ${windowName(other.label)}`, () => sendTabs(moving, other.label)]),
+  ];
+}
+
+function shapeOf(node: HTMLElement): Shape {
+  const grow = node.style.flexGrow || "1";
+  if (node.classList.contains("split")) {
+    const children = [...node.children].filter((child) => !child.classList.contains("gutter")).map((child) => shapeOf(child as HTMLElement));
+    return { grow, direction: node.dataset.direction as Direction, children };
+  }
+  const pane = paneByEl.get(node)!;
+  if (pane.term !== null && pane.host !== null) return { grow, pane: "terminal", hostId: pane.host.id, sessionId: pane.sessionId };
+  if (pane.files !== null) return { grow, pane: "files", hostId: pane.host?.id ?? null, path: pane.files.path() };
+  return { grow, pane: "empty" };
+}
+
+/** Rebuilds the panes of a moved tab. `after` collects what must wait until they are in the page. */
+function build(shape: Shape, tab: Tab, after: (() => void)[], fresh: boolean): HTMLElement {
+  if ("direction" in shape) {
+    const split = splitOf(
+      shape.direction,
+      shape.children.map((child) => build(child, tab, after, fresh)),
+    );
+    after.push(() => (split.style.flexGrow = shape.grow));
+    return split;
+  }
+  const pane = createPane(tab);
+  after.push(() => {
+    pane.el.style.flexGrow = shape.grow;
+    const host = "hostId" in shape ? (hosts.find((known) => known.id === shape.hostId) ?? null) : null;
+    if (shape.pane === "terminal" && host !== null) startTerminal(pane, host, fresh ? undefined : shape.sessionId);
+    else if (shape.pane === "files" && (host !== null || shape.hostId === null)) startFiles(pane, host, shape.path);
+    else showPicker(pane);
+  });
+  return pane.el;
+}
+
+/**
+ * Moves tabs to another window (`target`), or to a new one. Terminals keep their session: the other
+ * window takes it over, with its recent output. File panes reconnect there, in the same folder.
+ */
+async function sendTabs(moving: Tab[], target: string | null, at?: { x: number; y: number }): Promise<void> {
+  const whole = moving[0].group;
+  const keepsGroup = whole !== null && membersOf(whole).length === moving.length && moving.every((tab) => tab.group === whole);
+  const moved: Moved = {
+    tabs: moving.map((tab) => ({ kind: tab.kind, shape: shapeOf(tab.root.firstElementChild as HTMLElement) })),
+    group: keepsGroup ? { name: whole.name, color: whole.color } : null,
+  };
+  const payload = JSON.stringify(moved);
+  if (target === null) await invoke("window_open", { payload, x: at?.x ?? null, y: at?.y ?? null });
+  else await invoke("move_offer", { label: target, payload });
+  for (const tab of moving) {
+    // The sessions now belong to the other window: closing the tab here must not end them.
+    for (const pane of panesOf(tab)) pane.sessionId = null;
+    closeTab(tab);
+  }
+  refreshWindows();
+  // A secondary window left without tabs has no reason to stay.
+  if (tabs.length === 0 && getCurrentWindow().label !== "main") getCurrentWindow().close();
+}
+
+/** Opens tabs described by another window, or by the saved session (`fresh`: terminals connect anew). */
+function openMoved(moved: Moved, fresh: boolean): void {
+  const group: Group | null = moved.group ? { name: moved.group.name, color: moved.group.color, collapsed: moved.group.collapsed ?? false } : null;
+  for (const each of moved.tabs) {
+    const tab = openTab(null, each.kind);
+    for (const pane of panesOf(tab)) disposePane(pane);
+    const after: (() => void)[] = [];
+    tab.root.replaceChildren(build(each.shape, tab, after, fresh));
+    tab.focused = null;
+    for (const run of after) run();
+    (tab.root.firstElementChild as HTMLElement).style.flexGrow = "1";
+    tab.group = group;
+    focusPane(panesOf(tab)[0]);
+    updateTab(tab);
+  }
+}
+
+/** Opens here the tabs other windows sent. */
+async function adopt(): Promise<void> {
+  for (const payload of await invoke<string[]>("move_take")) openMoved(JSON.parse(payload) as Moved, false);
+  renderTabBar();
+  refreshWindows();
+}
+
+// ------------------------------------------- session kept across restarts
+
+/** The main window's tabs: runs of neighbouring tabs sharing a group (or none), and the tab shown. */
+interface Saved {
+  chunks: Moved[];
+  active: number;
+}
+
+/** Nothing is saved before the startup restore is over, nor while the window closes its tabs to quit. */
+let saving = false;
+let saveTimer = 0;
+
+function snapshot(): Saved {
+  const chunks: Moved[] = [];
+  let previous: Group | null | undefined;
+  for (const tab of tabs) {
+    const entry = { kind: tab.kind, shape: shapeOf(tab.root.firstElementChild as HTMLElement) };
+    if (tab.group !== null && tab.group === previous) chunks[chunks.length - 1].tabs.push(entry);
+    else chunks.push({ tabs: [entry], group: tab.group });
+    previous = tab.group;
+  }
+  return { chunks, active: active === null ? -1 : tabs.indexOf(active) };
+}
+
+const saveNow = () => invoke("session_save", { state: JSON.stringify(snapshot()) }).catch(() => {});
+
+/** Saved a moment after each change, not only on a clean exit: a killed app still finds its tabs again. */
+function saveSoon(): void {
+  if (!saving) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(saveNow, 400);
+}
+
+async function restore(): Promise<void> {
+  if (getCurrentWindow().label !== "main") return;
+  try {
+    const state = JSON.parse((await invoke<string | null>("session_load")) ?? "null") as Saved | null;
+    for (const chunk of state?.chunks ?? []) openMoved(chunk, true);
+    renderTabBar();
+    if (state && tabs[state.active]) activate(tabs[state.active]);
+  } catch {
+    // Unreadable session file: start without tabs rather than not start.
+  }
+  saving = true;
+}
+// Any click or key may have changed tabs, groups, splits or folders.
+for (const sign of ["click", "keyup", "pointerup"]) window.addEventListener(sign, saveSoon);
+
+const home = byId("empty");
+const homeTab = byId<HTMLButtonElement>("home-tab");
+
+/** Shows the home page (`on`) or the active session. Without an open session, it is always the home page. */
+function showHome(on: boolean): void {
+  const shown = on || active === null;
+  home.hidden = !shown;
+  roots.hidden = shown;
+  sidebar.classList.toggle("away", !shown);
+  homeTab.classList.toggle("active", shown && homeMode === "ssh");
+  byId("sftp-tab").classList.toggle("active", shown && homeMode === "sftp");
+  for (const tab of tabs) tab.handle.classList.toggle("active", !shown && tab === active);
+}
+
+function activate(tab: Tab | null): void {
+  active = tab;
+  for (const other of tabs) {
+    other.root.hidden = other !== tab;
+    other.label.ariaSelected = String(other === tab);
+  }
+  showHome(false);
+  tab?.focused?.term?.focus();
+}
+
+function closeTab(tab: Tab): void {
+  const index = tabs.indexOf(tab);
+  for (const pane of panesOf(tab)) disposePane(pane);
+  tabs.splice(index, 1);
+  tab.root.remove();
+  tabByHandle.delete(tab.handle);
+  renderTabBar();
+  activate(active === tab ? (tabs[Math.min(index, tabs.length - 1)] ?? null) : active);
+}
+
+function openTab(host: Host | null, kind: Tab["kind"] = "ssh"): Tab {
+  const label = el("button", { type: "button", className: "tab-select", role: "tab", onclick: () => activate(tab) });
+  const close = el("button", { type: "button", className: "tab-close", ariaLabel: "Close tab", onclick: () => closeTab(tab) }, icon("close"));
+  label.dataset.kind = kind.toUpperCase();
+  const tab: Tab = { kind, handle: el("div", { className: "tab" }, tile("tab-tile", kind === "sftp" ? "folder" : "terminal", ""), label, close), label, root: el("div", { className: "tab-root" }), focused: null, group: null };
+  tabByHandle.set(tab.handle, tab);
+  tab.handle.addEventListener("pointerdown", (down) => {
+    if (!(down.target as Element).closest(".tab-close")) startDrag(down, [tab], false);
+  });
+  tab.handle.addEventListener("contextmenu", (event) => tabMenu(event, tab));
+  roots.append(tab.root);
+  tabs.push(tab);
+  renderTabBar();
+
+  const pane = createPane(tab);
+  tab.root.append(pane.el);
+  activate(tab);
+  focusPane(pane);
+  if (host) startTerminal(pane, host);
+  else showPicker(pane);
+  return tab;
+}
+
+/** From the home page: fills the focused empty pane, otherwise opens a new tab. */
+function openHost(host: Host): void {
+  const target = active?.focused;
+  if (target && isEmpty(target)) {
+    activate(active);
+    startTerminal(target, host);
+  } else openTab(host);
+}
+
+/** New two-pane tab: the local disk on the left, the host's files on the right. */
+function openFiles(host: Host): void {
+  const tab = openTab(null, "sftp");
+  arrange(tab, "columns");
+  const [left, right] = panesOf(tab);
+  startFiles(left, null);
+  startFiles(right, host);
+}
+
+function layout(kind: "columns" | "grid"): void {
+  const tab = active ?? openTab(null);
+  activate(tab);
+  arrange(tab, kind);
+}
+
+/** SFTP tab: the local disk on the left, a server to pick on the right. */
+function openLocalFiles(): void {
+  const tab = openTab(null, "sftp");
+  arrange(tab, "columns");
+  startFiles(panesOf(tab)[0], null);
+}
+
+/** Hosts and SFTP share the home page; only what a click on a host opens differs. Nothing opens until then. */
+function showHomeAs(mode: "ssh" | "sftp", section: "hosts" | "keys" | "settings" = "hosts"): void {
+  homeMode = mode;
+  home.dataset.mode = mode;
+  showSection(section);
+  showHome(true);
+}
+
+homeTab.addEventListener("click", () => showHomeAs("ssh"));
+byId("sftp-tab").addEventListener("click", () => showHomeAs("sftp"));
+byId("win-min").addEventListener("click", () => getCurrentWindow().minimize());
+byId("win-max").addEventListener("click", () => getCurrentWindow().toggleMaximize());
+byId("win-close").addEventListener("click", async () => {
+  if (saving) {
+    clearTimeout(saveTimer);
+    await saveNow();
+    saving = false;
+  }
+  // With several windows the app lives on: this window's sessions must not be left running.
+  for (const tab of [...tabs]) closeTab(tab);
+  getCurrentWindow().close();
+});
+window.addEventListener("focus", refreshWindows);
+listen("adopt", adopt);
+
+byId("layout-columns").addEventListener("click", () => layout("columns"));
+byId("layout-grid").addEventListener("click", () => layout("grid"));
+
+hideBrowser();
+customTips();
+document.querySelectorAll("select").forEach(customSelect);
+customSuggest(field.group);
+// Tabs sent to this window are opened once its hosts are known.
+onTheme(() => {
+  for (const tab of tabs) for (const pane of panesOf(tab)) if (pane.term) pane.term.options.theme = terminalTheme();
+});
+refreshKeys().then(refreshHosts).then(restore).then(adopt);

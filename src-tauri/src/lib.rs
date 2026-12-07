@@ -1,0 +1,498 @@
+mod bundle;
+#[cfg(debug_assertions)]
+mod e2e;
+mod fsys;
+mod history;
+mod hosts;
+mod keys;
+mod ssh;
+mod sshconfig;
+#[cfg(debug_assertions)]
+pub mod testserver;
+mod transfer;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{Emitter, Manager, State};
+use tokio::sync::mpsc::UnboundedSender;
+
+use fsys::{Entry, Fs};
+use hosts::{Host, HostAuth};
+use ssh::{Auth, Cmd, ConnectError, Event, Target};
+use transfer::{Options, Progress, Report};
+
+/// Output kept per session, replayed to the window a terminal is moved to.
+const REPLAY_BYTES: usize = 256 * 1024;
+
+/// Where a session's output goes. The channel belongs to one window; moving the terminal swaps it.
+struct Sink {
+    channel: Channel<InvokeResponseBody>,
+    replay: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Sessions {
+    next_id: AtomicU32,
+    open: Mutex<HashMap<u32, UnboundedSender<Cmd>>>,
+    sinks: Mutex<HashMap<u32, Arc<Mutex<Sink>>>>,
+}
+
+impl Sessions {
+    fn send(&self, id: u32, command: Cmd) {
+        if let Some(session) = self.open.lock().unwrap().get(&id) {
+            let _ = session.send(command);
+        }
+    }
+}
+
+#[tauri::command]
+fn hosts_list() -> Result<Vec<Host>, String> {
+    hosts::load(&hosts::default_file()?)
+}
+
+/// `secret`: absent leaves the secret in place, empty erases it, anything else replaces it.
+#[tauri::command]
+fn host_save(host: Host, secret: Option<String>) -> Result<(), String> {
+    let id = host.id.clone();
+    hosts::upsert(&hosts::default_file()?, host)?;
+    match secret {
+        Some(secret) => hosts::set_secret(&id, &secret),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn host_delete(id: String) -> Result<(), String> {
+    hosts::set_secret(&id, "")?;
+    hosts::remove(&hosts::default_file()?, &id)
+}
+
+/// The secret is read here, from the Credential Manager: it never goes through the interface.
+fn target_for(host_id: &str, trust_fingerprint: Option<String>) -> Result<(Target, std::path::PathBuf), ConnectError> {
+    let host = hosts::default_file().and_then(|file| hosts::find(&file, host_id)).map_err(ConnectError::other)?;
+    let secret = hosts::secret(host_id).map_err(ConnectError::other)?;
+    let auth = match host.auth {
+        HostAuth::Password => Auth::Password { password: secret.ok_or_else(|| ConnectError::other("No password saved for this host"))? },
+        HostAuth::Key { path } => Auth::Key { path, passphrase: secret },
+    };
+    let known_hosts_file = ssh::default_known_hosts().ok_or_else(|| ConnectError::other("User folder not found"))?;
+    Ok((Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint }, known_hosts_file))
+}
+
+/// Terminal output is sent as raw bytes (an ArrayBuffer on the interface side),
+/// the end of the session as JSON: `{ "closed": "<reason>" }`.
+#[tauri::command]
+async fn ssh_connect(
+    host_id: String,
+    cols: u32,
+    rows: u32,
+    trust_fingerprint: Option<String>,
+    on_event: Channel<InvokeResponseBody>,
+    sessions: State<'_, Arc<Sessions>>,
+) -> Result<u32, ConnectError> {
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint)?;
+    let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
+    let registry = Arc::clone(&sessions);
+
+    let sink = Arc::new(Mutex::new(Sink { channel: on_event, replay: Vec::new() }));
+    let output = Arc::clone(&sink);
+
+    let session = ssh::shell(target, cols, rows, known_hosts_file, move |event| {
+        // The lock orders this output against a window swap: nothing is lost or shown twice.
+        let mut sink = output.lock().unwrap();
+        let body = match event {
+            Event::Data(bytes) => {
+                sink.replay.extend_from_slice(&bytes);
+                let excess = sink.replay.len().saturating_sub(REPLAY_BYTES);
+                sink.replay.drain(..excess);
+                InvokeResponseBody::Raw(bytes)
+            }
+            Event::Closed(reason) => {
+                registry.open.lock().unwrap().remove(&id);
+                registry.sinks.lock().unwrap().remove(&id);
+                InvokeResponseBody::Json(serde_json::json!({ "closed": reason }).to_string())
+            }
+        };
+        let _ = sink.channel.send(body);
+    })
+    .await?;
+
+    sessions.open.lock().unwrap().insert(id, session);
+    sessions.sinks.lock().unwrap().insert(id, sink);
+    Ok(id)
+}
+
+/// Hands a live session to another window: recent output is replayed there, then output follows.
+/// ponytail: a session that ends while its terminal is between two windows is reported as ended,
+/// its last lines are not shown. Keep closed sinks until attached if that ever matters.
+#[tauri::command]
+fn ssh_attach(id: u32, on_event: Channel<InvokeResponseBody>, sessions: State<'_, Arc<Sessions>>) -> Result<(), String> {
+    let sink = sessions.sinks.lock().unwrap().get(&id).cloned().ok_or("Session ended during the move")?;
+    let mut sink = sink.lock().unwrap();
+    let _ = on_event.send(InvokeResponseBody::Raw(sink.replay.clone()));
+    sink.channel = on_event;
+    Ok(())
+}
+
+/// Tabs on their way to a window, by window label: the receiving window takes them when it is ready.
+#[derive(Default)]
+struct Moves {
+    next_window: AtomicU32,
+    pending: Mutex<HashMap<String, Vec<String>>>,
+}
+
+#[derive(serde::Serialize)]
+struct WindowInfo {
+    label: String,
+    current: bool,
+    /// Outer bounds in physical pixels.
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+fn windows_list(window: tauri::Window, app: tauri::AppHandle) -> Vec<WindowInfo> {
+    let mut windows: Vec<WindowInfo> = app
+        .webview_windows()
+        .into_iter()
+        .map(|(label, other)| {
+            let at = other.outer_position().unwrap_or_default();
+            let size = other.outer_size().unwrap_or_default();
+            WindowInfo { current: label == window.label(), label, x: at.x, y: at.y, width: size.width, height: size.height }
+        })
+        .collect();
+    windows.sort_by(|a, b| a.label.cmp(&b.label));
+    windows
+}
+
+/// Sends tabs (described by `payload`) to an open window, which is told to take them.
+#[tauri::command]
+fn move_offer(label: String, payload: String, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<(), String> {
+    let target = app.get_webview_window(&label).ok_or("That window is closed")?;
+    moves.pending.lock().unwrap().entry(label.clone()).or_default().push(payload);
+    app.emit_to(label.as_str(), "adopt", ()).map_err(|error| error.to_string())?;
+    let _ = target.set_focus();
+    Ok(())
+}
+
+/// Opens a new window that starts with the tabs described by `payload`. `x`, `y`: logical position.
+#[tauri::command]
+async fn window_open(payload: String, x: Option<f64>, y: Option<f64>, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<String, String> {
+    let label = format!("w-{}", moves.next_window.fetch_add(1, Ordering::Relaxed) + 2);
+    moves.pending.lock().unwrap().entry(label.clone()).or_default().push(payload);
+    let mut builder = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Amarre")
+        .inner_size(1100.0, 700.0)
+        .min_inner_size(760.0, 400.0)
+        .decorations(false);
+    if let (Some(x), Some(y)) = (x, y) {
+        builder = builder.position(x, y);
+    }
+    let _window = builder.build().map_err(|error| {
+        moves.pending.lock().unwrap().remove(&label);
+        error.to_string()
+    })?;
+    #[cfg(debug_assertions)]
+    e2e::inject_if_testing(_window);
+    Ok(label)
+}
+
+/// Open tabs and groups of the main window, kept in `session.json` beside `hosts.json`.
+/// It holds host identifiers, folders and layout: never a secret.
+#[tauri::command]
+fn session_save(state: String) -> Result<(), String> {
+    let file = hosts::default_file()?.with_file_name("session.json");
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        std::fs::write(&file, state)
+    };
+    write().map_err(|error| format!("Cannot write session.json: {error}"))
+}
+
+#[tauri::command]
+fn session_load() -> Option<String> {
+    std::fs::read_to_string(hosts::default_file().ok()?.with_file_name("session.json")).ok()
+}
+
+/// What was sent to the calling window since it last asked.
+#[tauri::command]
+fn move_take(window: tauri::Window, moves: State<'_, Moves>) -> Vec<String> {
+    moves.pending.lock().unwrap().remove(window.label()).unwrap_or_default()
+}
+
+/// Past commands of the host's account, most recent first. Read-only, on a connection of its own.
+#[tauri::command]
+async fn ssh_history(host_id: String) -> Result<Vec<String>, ConnectError> {
+    let (target, known_hosts_file) = target_for(&host_id, None)?;
+    Ok(history::parse(&ssh::exec(target, known_hosts_file, history::COMMAND).await?))
+}
+
+#[tauri::command]
+fn ssh_write(id: u32, data: String, sessions: State<'_, Arc<Sessions>>) {
+    sessions.send(id, Cmd::Write(data.into_bytes()));
+}
+
+#[tauri::command]
+fn ssh_resize(id: u32, cols: u32, rows: u32, sessions: State<'_, Arc<Sessions>>) {
+    sessions.send(id, Cmd::Resize(cols, rows));
+}
+
+#[tauri::command]
+fn ssh_close(id: u32, sessions: State<'_, Arc<Sessions>>) {
+    sessions.send(id, Cmd::Close);
+}
+
+/// Open SFTP sessions and running transfers.
+#[derive(Default)]
+struct Files {
+    next_id: AtomicU32,
+    remotes: Mutex<HashMap<u32, Fs>>,
+    cancels: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+}
+
+/// Names, from the interface, the local disk or an open SFTP session.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum FsRef {
+    Local,
+    Remote { id: u32 },
+}
+
+impl Files {
+    fn get(&self, fs: &FsRef) -> Result<Fs, String> {
+        match fs {
+            FsRef::Local => Ok(Fs::Local),
+            FsRef::Remote { id } => self.remotes.lock().unwrap().get(id).cloned().ok_or_else(|| String::from("SFTP session closed")),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SftpOpened {
+    id: u32,
+    home: String,
+}
+
+#[tauri::command]
+async fn sftp_open(host_id: String, trust_fingerprint: Option<String>, files: State<'_, Files>) -> Result<SftpOpened, ConnectError> {
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint)?;
+    let fs = Fs::Remote(Arc::new(ssh::sftp(target, known_hosts_file).await?));
+    let home = fs.home().await.map_err(ConnectError::other)?;
+    let id = files.next_id.fetch_add(1, Ordering::Relaxed);
+    files.remotes.lock().unwrap().insert(id, fs);
+    Ok(SftpOpened { id, home })
+}
+
+#[tauri::command]
+fn sftp_close(id: u32, files: State<'_, Files>) {
+    files.remotes.lock().unwrap().remove(&id);
+}
+
+#[tauri::command]
+async fn fs_home(fs: FsRef, files: State<'_, Files>) -> Result<String, String> {
+    files.get(&fs)?.home().await
+}
+
+#[tauri::command]
+async fn fs_list(fs: FsRef, dir: String, files: State<'_, Files>) -> Result<Vec<Entry>, String> {
+    files.get(&fs)?.list(&dir).await
+}
+
+#[tauri::command]
+async fn fs_mkdir(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
+    files.get(&fs)?.make_dir(&path).await
+}
+
+/// Creates an empty file. Never over an existing name: the writer would empty it.
+#[tauri::command]
+async fn fs_mkfile(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let fs = files.get(&fs)?;
+    if fs.lstat(&path).await?.is_some() {
+        return Err(String::from("This name is already taken"));
+    }
+    fs.writer(&path).await?.shutdown().await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn fs_rename(fs: FsRef, from: String, to: String, files: State<'_, Files>) -> Result<(), String> {
+    files.get(&fs)?.rename(&from, &to).await
+}
+
+#[tauri::command]
+async fn fs_delete(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
+    files.get(&fs)?.remove(&path).await
+}
+
+#[tauri::command]
+async fn fs_chmod(fs: FsRef, path: String, mode: u32, files: State<'_, Files>) -> Result<(), String> {
+    files.get(&fs)?.chmod(&path, mode).await
+}
+
+/// `job` is chosen by the interface, so that it can cancel before the command returns.
+#[tauri::command]
+async fn transfer_start(
+    job: u32,
+    source: FsRef,
+    destination: FsRef,
+    pairs: Vec<(String, String)>,
+    options: Options,
+    on_progress: Channel<Progress>,
+    files: State<'_, Files>,
+) -> Result<Report, String> {
+    let (source, destination) = (files.get(&source)?, files.get(&destination)?);
+    let cancel = Arc::new(AtomicBool::new(false));
+    files.cancels.lock().unwrap().insert(job, cancel.clone());
+    let report = transfer::run(&source, &destination, pairs, options, &cancel, &|progress| {
+        let _ = on_progress.send(progress);
+    })
+    .await;
+    files.cancels.lock().unwrap().remove(&job);
+    Ok(report)
+}
+
+#[tauri::command]
+fn transfer_cancel(job: u32, files: State<'_, Files>) {
+    if let Some(cancel) = files.cancels.lock().unwrap().get(&job) {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn keys_list() -> Result<Vec<keys::KeyInfo>, String> {
+    keys::list(&keys::default_dir()?)
+}
+
+#[tauri::command]
+fn key_generate(name: String) -> Result<keys::KeyInfo, String> {
+    keys::generate(&keys::default_dir()?, &name)
+}
+
+/// `text` holds a pasted private key; otherwise the key is copied from the file at `path`.
+#[tauri::command]
+fn key_add(name: String, text: Option<String>, path: Option<String>) -> Result<keys::KeyInfo, String> {
+    let text = match (text, path) {
+        (Some(text), _) => text,
+        (None, Some(path)) => std::fs::read_to_string(&path).map_err(|error| format!("Cannot read file: {error}"))?,
+        (None, None) => return Err(String::from("Nothing to import")),
+    };
+    keys::add(&keys::default_dir()?, &name, &text)
+}
+
+/// A key still assigned to a host is kept: deleting it would break that host.
+#[tauri::command]
+fn key_delete(name: String) -> Result<(), String> {
+    let dir = keys::default_dir()?;
+    let file = dir.join(&name);
+    let users: Vec<String> = hosts::load(&hosts::default_file()?)?
+        .into_iter()
+        .filter(|host| matches!(&host.auth, HostAuth::Key { path } if std::path::Path::new(path) == file))
+        .map(|host| host.name)
+        .collect();
+    if !users.is_empty() {
+        return Err(format!("Still used by {}", users.join(", ")));
+    }
+    keys::remove(&dir, &name)
+}
+
+/// Without a passphrase: hosts only, in plain text. With one: hosts, secrets and keys, encrypted.
+#[tauri::command(async)]
+fn bundle_export(path: String, passphrase: Option<String>) -> Result<bundle::Exported, String> {
+    bundle::export(&hosts::default_file()?, path.as_ref(), passphrase.as_deref())
+}
+
+#[tauri::command(async)]
+fn bundle_import(path: String, passphrase: Option<String>) -> Result<bundle::Imported, bundle::ImportError> {
+    let other = |message: String| bundle::ImportError::Other { message };
+    let hosts_file = hosts::default_file().map_err(other)?;
+    let keys_dir = hosts_file.with_file_name("keys");
+    bundle::import(&hosts_file, &keys_dir, path.as_ref(), passphrase.as_deref())
+}
+
+#[derive(serde::Serialize)]
+struct ConfigImported {
+    added: usize,
+    skipped: usize,
+    /// Hosts without an IdentityFile: their password is still to be typed in.
+    passwords: usize,
+}
+
+/// Adds the hosts of an OpenSSH config (`~/.ssh/config` when `path` is absent).
+/// A server already known (same address, port and user) is left untouched.
+#[tauri::command]
+fn ssh_config_import(path: Option<String>) -> Result<ConfigImported, String> {
+    let source = match path {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::env::home_dir().ok_or("User folder not found")?.join(".ssh").join("config"),
+    };
+    let text = std::fs::read_to_string(&source).map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+    let found = sshconfig::parse(&text, &std::env::var("USERNAME").unwrap_or_default());
+    let file = hosts::default_file()?;
+    let known = hosts::load(&file)?;
+    let total = found.len();
+    let fresh: Vec<Host> = found
+        .into_iter()
+        .filter(|host| !known.iter().any(|k| k.id == host.id || (&k.address, k.port, &k.user) == (&host.address, host.port, &host.user)))
+        .collect();
+    let passwords = fresh.iter().filter(|host| host.auth == HostAuth::Password).count();
+    let added = hosts::merge(&file, fresh)?.len();
+    Ok(ConfigImported { added, skipped: total - added, passwords })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let store = windows_native_keyring_store::Store::new().expect("Windows Credential Manager unavailable");
+    keyring_core::set_default_store(store);
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(Sessions::default()))
+        .manage(Files::default())
+        .manage(Moves::default())
+        .invoke_handler(tauri::generate_handler![
+            hosts_list,
+            host_save,
+            host_delete,
+            ssh_connect,
+            ssh_history,
+            ssh_attach,
+            windows_list,
+            move_offer,
+            window_open,
+            move_take,
+            session_save,
+            session_load,
+            ssh_write,
+            ssh_resize,
+            ssh_close,
+            sftp_open,
+            sftp_close,
+            fs_home,
+            fs_list,
+            fs_mkdir,
+            fs_mkfile,
+            fs_rename,
+            fs_delete,
+            fs_chmod,
+            transfer_start,
+            transfer_cancel,
+            keys_list,
+            key_generate,
+            key_add,
+            key_delete,
+            bundle_export,
+            bundle_import,
+            ssh_config_import
+        ]);
+    #[cfg(debug_assertions)]
+    let builder = builder.setup(|app| {
+        e2e::install(app);
+        Ok(())
+    });
+    builder.run(tauri::generate_context!()).expect("error while running tauri application");
+}

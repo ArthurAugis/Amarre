@@ -1,0 +1,503 @@
+// File pane (local disk or SFTP) and transfers between two panes.
+// The transfer rules live on the Rust side (`transfer.rs`): here, only the display.
+
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem } from "./dom";
+
+type FsRef = { kind: "local" } | { kind: "remote"; id: number };
+
+interface Entry {
+  name: string;
+  kind: "file" | "dir" | "symlink";
+  size: number;
+  modified: number | null;
+  mode: number | null;
+}
+
+interface Note {
+  path: string;
+  detail: string;
+}
+
+interface Failure {
+  source: string;
+  destination: string;
+  error: string;
+}
+
+interface Report {
+  copied: number;
+  kept: number;
+  links: Note[];
+  ignored: Note[];
+  failed: Failure[];
+  cancelled: boolean;
+}
+
+interface Progress {
+  copied: number;
+  bytes: number;
+  current: string;
+  currentBytes: number;
+  currentSize: number;
+}
+
+export interface FilesOptions {
+  /** Null: local disk. */
+  host: { id: string; name: string } | null;
+  askTrust(fingerprint: string): Promise<boolean>;
+  describe(error: unknown): string;
+  onState(state: "connecting" | "connected" | "closed"): void;
+  /** Folder to open instead of the home folder: where the pane was before moving to this window. */
+  path?: string;
+}
+
+export interface FilesView {
+  dispose(): void;
+  /** Folder currently shown. */
+  path(): string;
+}
+
+/** What a pane exposes to the others to serve as a destination. */
+interface View {
+  root: HTMLElement;
+  label: string;
+  fs: FsRef | null;
+  path: string;
+  join(name: string): string;
+  refresh(): Promise<void>;
+  syncTargets(): void;
+  /** Copies here files and folders dropped from Windows. */
+  receive(paths: string[]): void;
+}
+
+const views = new Set<View>();
+let nextJob = 1;
+/** Selection being dragged to another pane. */
+let dragged: { from: View; send(to: View): void } | null = null;
+
+const syncAllTargets = () => views.forEach((view) => view.syncTargets());
+
+function size(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let rank = 0;
+  let value = bytes;
+  while (value >= 1024 && rank < units.length - 1) {
+    value /= 1024;
+    rank++;
+  }
+  return `${rank === 0 ? value : value.toFixed(1)} ${units[rank]}`;
+}
+
+const date = (seconds: number | null) =>
+  seconds === null ? "" : new Date(seconds * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView {
+  const local = options.host === null;
+  const separator = local ? "\\" : "/";
+  let entries: Entry[] = [];
+  let anchor = 0;
+  let retry: { to: View; source: FsRef; pairs: [string, string][] } | null = null;
+  let job: number | null = null;
+  const selected = new Set<string>();
+
+  const pathInput = el("input", { className: "files-path", ariaLabel: "Path", spellcheck: false });
+  const message = el("p", { className: "files-message", role: "status" });
+  const rows = el("tbody");
+  const list = el(
+    "div",
+    { className: "files-list" },
+    el(
+      "table",
+      {},
+      el("thead", {}, el("tr", {}, ...["Name", "Size", "Modified", "Permissions"].map((textContent) => el("th", { textContent })))),
+      rows,
+    ),
+  );
+  const target = el("select", { ariaLabel: "Destination pane" });
+  const onConflict = el(
+    "select",
+    { ariaLabel: "If the file already exists" },
+    el("option", { value: "overwrite", textContent: "Existing: overwrite" }),
+    el("option", { value: "skip", textContent: "Existing: keep" }),
+    el("option", { value: "newer", textContent: "Existing: overwrite if older" }),
+  );
+  const symlinks = el(
+    "select",
+    { ariaLabel: "Symbolic links" },
+    el("option", { value: "recreate", textContent: "Links: recreate" }),
+    el("option", { value: "follow", textContent: "Links: copy contents" }),
+    el("option", { value: "skip", textContent: "Links: skip" }),
+  );
+  const sendButton = el("button", { type: "button", className: "primary", textContent: "Transfer", onclick: () => send() });
+  const cancelButton = el("button", { type: "button", textContent: "Cancel", hidden: true, onclick: () => invoke("transfer_cancel", { job }) });
+  const progress = el("span", { className: "files-progress", role: "status" });
+  const report = el("div", { className: "files-report", hidden: true });
+
+  const button = (textContent: string, run: (self: HTMLElement) => void) => {
+    const self = el("button", { type: "button", textContent });
+    self.onclick = () => run(self);
+    return self;
+  };
+  const removeButton = button("Delete", () => remove());
+  const remoteOnly = [button("Permissions", chmod), removeButton];
+  for (const node of remoteOnly) node.hidden = local;
+
+  const root = el(
+    "div",
+    { className: "files" },
+    el(
+      "div",
+      { className: "files-bar" },
+      iconButton("Parent folder", "up", () => load(parentOf(view.path))),
+      pathInput,
+      iconButton("Refresh", "refresh", () => load(view.path)),
+      button("New file", makeFile),
+      button("New folder", makeDir),
+      button("Rename", rename),
+      ...remoteOnly,
+    ),
+    message,
+    list,
+    el("div", { className: "files-transfer" }, target, onConflict, symlinks, sendButton, cancelButton, progress),
+    report,
+  );
+  body.replaceChildren(root);
+
+  const view: View = {
+    root,
+    label: options.host?.name ?? "Local files",
+    fs: null,
+    path: "",
+    join: (name) => (view.path === "" || view.path.endsWith(separator) ? view.path + name : view.path + separator + name),
+    refresh: () => load(view.path),
+    syncTargets,
+    receive: (paths) => send(view, paths.map((from) => [from, view.join(from.replace(/[\\/]+$/, "").split(/[\\/]/).pop()!)]), { kind: "local" }),
+  };
+  views.add(view);
+
+  function parentOf(path: string): string {
+    const trimmed = path.endsWith(separator) ? path.slice(0, -1) : path;
+    const cut = trimmed.lastIndexOf(separator);
+    if (local) return cut < 0 ? "" : trimmed.slice(0, cut) + (cut === 2 ? separator : "");
+    return cut <= 0 ? "/" : trimmed.slice(0, cut);
+  }
+
+  /** The other file panes of the same tab. */
+  function others(): View[] {
+    const tab = root.closest(".tab-root");
+    return [...views].filter((other) => other !== view && other.fs !== null && other.root.closest(".tab-root") === tab);
+  }
+
+  function syncTargets(): void {
+    const choices = others();
+    const kept = target.selectedIndex;
+    target.replaceChildren(...choices.map((other) => el("option", { textContent: `To ${other.label}: ${other.path || "drives"}` })));
+    if (choices.length === 0) target.append(el("option", { textContent: "No other file pane" }));
+    target.selectedIndex = Math.min(Math.max(kept, 0), Math.max(choices.length - 1, 0));
+    sendButton.disabled = choices.length === 0 || job !== null;
+  }
+
+  function renderRows(): void {
+    // First row "..": the parent folder, never part of the selection.
+    const up = el("tr", {}, el("td", { className: "files-name" }, icon("folder"), ".."), el("td"), el("td"), el("td"));
+    up.dataset.kind = "dir";
+    up.dataset.name = "..";
+    up.addEventListener("dblclick", () => load(parentOf(view.path)));
+    rows.replaceChildren(
+      ...(parentOf(view.path) === view.path ? [] : [up]),
+      ...entries.map((entry, index) => {
+        const row = el(
+          "tr",
+          { ariaSelected: String(selected.has(entry.name)) },
+          el("td", { className: "files-name" }, icon(entry.kind === "dir" ? "folder" : entry.kind === "symlink" ? "link" : "file"), entry.name),
+          el("td", { textContent: entry.kind === "file" ? size(entry.size) : entry.kind === "dir" ? "folder" : "link" }),
+          el("td", { textContent: date(entry.modified) }),
+          el("td", { textContent: entry.mode === null ? "" : entry.mode.toString(8).padStart(3, "0") }),
+        );
+        row.dataset.kind = entry.kind;
+        row.dataset.name = entry.name;
+        row.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          if (event.shiftKey) {
+            const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
+            selected.clear();
+            for (const between of entries.slice(from, to + 1)) selected.add(between.name);
+          } else if (event.ctrlKey) {
+            if (!selected.delete(entry.name)) selected.add(entry.name);
+            anchor = index;
+          } else {
+            // A click on a row already selected keeps the selection: it may be about to be dragged.
+            if (!selected.has(entry.name)) {
+              selected.clear();
+              selected.add(entry.name);
+            }
+            anchor = index;
+            dragged = { from: view, send: (to) => send(to) };
+          }
+          removeButton.textContent = "Delete";
+          for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
+        });
+        // A link opens like a folder; if it leads to a file, the server will say so.
+        row.addEventListener("dblclick", () => entry.kind !== "file" && load(view.join(entry.name)));
+        return row;
+      }),
+    );
+  }
+
+  async function load(path: string): Promise<void> {
+    if (view.fs === null) return;
+    try {
+      const listed = await invoke<Entry[]>("fs_list", { fs: view.fs, dir: path });
+      entries = listed.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
+      view.path = path;
+      selected.clear();
+      message.textContent = entries.length === 0 ? "Empty folder" : "";
+    } catch (error) {
+      message.textContent = String(error);
+    }
+    pathInput.value = view.path;
+    removeButton.textContent = "Delete";
+    renderRows();
+    syncAllTargets();
+  }
+
+  /**
+   * Asks for a value in a small panel: beside the context menu `anchor` is a line of, or under the button `anchor`.
+   * Null when the user gives up. `initial` null: no field, a plain confirmation.
+   */
+  function ask(anchor: HTMLElement, label: string, initial: string | null, confirm = "OK"): Promise<string | null> {
+    return new Promise((resolve) => {
+      const input = el("input", { spellcheck: false, value: initial ?? "", hidden: initial === null });
+      const ok = el("button", { type: "submit", className: confirm === "OK" ? "primary" : "danger", textContent: confirm });
+      const cancel = el("button", { type: "button", textContent: "Cancel" });
+      const form = el("form", { className: "files-ask" }, el("label", {}, el("span", { textContent: label }), input), el("div", { className: "row" }, ok, cancel));
+      const close = flyout(anchor, form, () => resolve(null));
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        resolve(initial === null ? "" : input.value.trim() || null);
+        close();
+      };
+      cancel.onclick = close;
+      if (initial === null) return ok.focus();
+      input.focus();
+      input.select();
+    });
+  }
+
+  async function act(action: () => Promise<unknown>): Promise<void> {
+    try {
+      await action();
+      await load(view.path);
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  }
+
+  async function makeDir(anchor: HTMLElement): Promise<void> {
+    const name = await ask(anchor, "Folder name", "");
+    if (name) await act(() => invoke("fs_mkdir", { fs: view.fs, path: view.join(name) }));
+  }
+
+  async function makeFile(anchor: HTMLElement): Promise<void> {
+    const name = await ask(anchor, "File name", "");
+    if (name) await act(() => invoke("fs_mkfile", { fs: view.fs, path: view.join(name) }));
+  }
+
+  // Right click: the row under the pointer becomes the selection unless it already belongs to it.
+  list.addEventListener("contextmenu", (event) => {
+    const name = (event.target as HTMLElement).closest("tr")?.dataset.name;
+    const entry = entries.find((each) => each.name === name);
+    if (entry && !selected.has(entry.name)) {
+      selected.clear();
+      selected.add(entry.name);
+      anchor = entries.indexOf(entry);
+    }
+    if (!entry) selected.clear();
+    for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
+    removeButton.textContent = "Delete";
+    const count = selected.size;
+    const items: MenuItem[] = [];
+    if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
+    if (count === 1) items.push(["Rename", rename, { stays: true }]);
+    if (count > 0 && !local) {
+      items.push(["Permissions", chmod, { stays: true }]);
+      items.push([
+        count === 1 ? "Delete" : `Delete ${count} items`,
+        async (item) => {
+          const question = count === 1 ? `Delete ${[...selected][0]}?` : `Delete ${count} items?`;
+          if ((await ask(item, question, null, "Delete")) !== null) await removeNow();
+        },
+        { stays: true, danger: true },
+      ]);
+    }
+    items.push(["New file", makeFile, { stays: true }], ["New folder", makeDir, { stays: true }], ["Refresh", () => load(view.path)]);
+    contextMenu(event, items);
+  });
+
+  async function rename(anchor: HTMLElement): Promise<void> {
+    if (selected.size !== 1) return void (message.textContent = "Select a single item to rename");
+    const [from] = selected;
+    const name = await ask(anchor, "New name", from);
+    if (name && name !== from) await act(() => invoke("fs_rename", { fs: view.fs, from: view.join(from), to: view.join(name) }));
+  }
+
+  async function chmod(anchor: HTMLElement): Promise<void> {
+    if (selected.size === 0) return void (message.textContent = "Select at least one item");
+    const current = entries.find((entry) => selected.has(entry.name))?.mode ?? 0o644;
+    const typed = await ask(anchor, "Octal permissions (e.g. 644, 755)", current.toString(8));
+    if (typed === null) return;
+    if (!/^[0-7]{3,4}$/.test(typed)) return void (message.textContent = "Invalid permissions: 3 or 4 digits from 0 to 7");
+    const names = [...selected];
+    await act(async () => {
+      for (const name of names) await invoke("fs_chmod", { fs: view.fs, path: view.join(name), mode: parseInt(typed, 8) });
+    });
+  }
+
+  async function removeNow(): Promise<void> {
+    const names = [...selected];
+    await act(async () => {
+      for (const name of names) await invoke("fs_delete", { fs: view.fs, path: view.join(name) });
+    });
+  }
+
+  // The Delete button of the bar takes two clicks: the first asks for confirmation.
+  async function remove(): Promise<void> {
+    if (selected.size === 0) return void (message.textContent = "Select at least one item");
+    if (removeButton.textContent === "Delete") {
+      removeButton.textContent = `Confirm (${selected.size})`;
+      return;
+    }
+    await removeNow();
+  }
+
+  function showReport(result: Report, to: View, source: FsRef): void {
+    const failures = result.failed.length;
+    const parts = [
+      plural(result.copied, "file copied", "files copied"),
+      ...(result.kept ? [plural(result.kept, "kept", "kept")] : []),
+      ...(result.links.length ? [plural(result.links.length, "link recreated", "links recreated")] : []),
+      ...(result.ignored.length ? [plural(result.ignored.length, "link skipped", "links skipped")] : []),
+      ...(failures ? [plural(failures, "failure", "failures")] : []),
+    ];
+    const line = (className: string, path: string, detail: string) =>
+      el("li", { className }, el("strong", { textContent: path }), ` ${detail}`);
+    retry = failures ? { to, source, pairs: result.failed.map((failure) => [failure.source, failure.destination]) } : null;
+    report.replaceChildren(
+      el("p", { textContent: `${result.cancelled ? "Cancelled" : "Done"}: ${parts.join(", ")}.` }),
+      el(
+        "ul",
+        {},
+        ...result.failed.map((failure) => line("failed", failure.source, failure.error)),
+        ...result.ignored.map((note) => line("ignored", note.path, note.detail)),
+        ...result.links.map((note) => line("linked", note.path, note.detail)),
+      ),
+      el(
+        "div",
+        { className: "row" },
+        ...(retry ? [el("button", { type: "button", textContent: "Retry failures", onclick: () => send(retry!.to, retry!.pairs, retry!.source) })] : []),
+        el("button", { type: "button", textContent: "Close report", onclick: () => (report.hidden = true) }),
+      ),
+    );
+    report.hidden = false;
+  }
+
+  /** Sends the selection (or `pairs`, to replay failures; `source` for files dropped from Windows) to `to`, by default the pane chosen in the list. */
+  async function send(to: View | undefined = others()[target.selectedIndex], pairs?: [string, string][], source: FsRef | null = view.fs): Promise<void> {
+    if (job !== null || source === null || !to?.fs) return;
+    pairs ??= [...selected].map((name) => [view.join(name), to.join(name)]);
+    if (pairs.length === 0) return void (message.textContent = "Select what to transfer");
+    if (to.path === "" && to.fs.kind === "local") return void (message.textContent = "Pick a destination folder, not the drive list");
+
+    job = nextJob++;
+    cancelButton.hidden = false;
+    report.hidden = true;
+    message.textContent = "";
+    progress.textContent = "Preparing";
+    syncTargets();
+    const onProgress = new Channel<Progress>();
+    onProgress.onmessage = (step) => {
+      const share = step.currentSize > 0 ? ` ${Math.round((100 * step.currentBytes) / step.currentSize)} %` : "";
+      progress.textContent = `${plural(step.copied, "file", "files")}, ${size(step.bytes)}: ${step.current.split(/[\\/]/).pop()}${share}`;
+    };
+    try {
+      const options = { onConflict: onConflict.value, symlinks: symlinks.value };
+      const result = await invoke<Report>("transfer_start", { job, source, destination: to.fs, pairs, options, onProgress });
+      showReport(result, to, source);
+    } catch (error) {
+      message.textContent = String(error);
+    }
+    job = null;
+    cancelButton.hidden = true;
+    progress.textContent = "";
+    if (views.has(to)) await to.refresh();
+    syncTargets();
+  }
+
+  pathInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") load(pathInput.value.trim());
+  });
+
+  async function connect(trustFingerprint: string | null = null): Promise<void> {
+    options.onState("connecting");
+    message.textContent = "Connecting";
+    try {
+      if (options.host === null) {
+        view.fs = { kind: "local" };
+        view.path = await invoke<string>("fs_home", { fs: view.fs });
+      } else {
+        const opened = await invoke<{ id: number; home: string }>("sftp_open", { hostId: options.host.id, trustFingerprint });
+        if (!views.has(view)) return void invoke("sftp_close", { id: opened.id }); // pane closed in the meantime
+        view.fs = { kind: "remote", id: opened.id };
+        view.path = opened.home;
+      }
+      options.onState("connected");
+      await load(options.path || view.path);
+    } catch (caught) {
+      const error = caught as { kind?: string; fingerprint?: string };
+      if (error.kind === "unknownHost" && views.has(view) && (await options.askTrust(error.fingerprint!))) {
+        return connect(error.fingerprint);
+      }
+      options.onState("closed");
+      message.replaceChildren(`${options.describe(caught)} `, button("Retry", () => connect()));
+    }
+  }
+  connect();
+
+  body.querySelectorAll("select").forEach(customSelect);
+  return {
+    path: () => view.path,
+    dispose() {
+      views.delete(view);
+      if (view.fs?.kind === "remote") invoke("sftp_close", { id: view.fs.id });
+      syncAllTargets();
+    },
+  };
+}
+
+// Dragging a selection from one file pane to another starts the transfer.
+// Pointer events rather than HTML drag and drop: Tauri keeps the latter for files coming from Windows.
+window.addEventListener("pointermove", (event) => {
+  if (dragged && event.buttons === 1) document.body.classList.add("dragging-files");
+});
+window.addEventListener("pointerup", (event) => {
+  const moving = document.body.classList.contains("dragging-files");
+  document.body.classList.remove("dragging-files");
+  const drop = dragged;
+  dragged = null;
+  if (!drop || !moving) return;
+  const under = document.elementFromPoint(event.clientX, event.clientY)?.closest(".files");
+  const to = [...views].find((view) => view.root === under);
+  if (to && to !== drop.from) drop.send(to);
+});
+
+// Files and folders dropped from Windows land in the file pane under the pointer.
+getCurrentWebview().onDragDropEvent(({ payload }) => {
+  if (payload.type !== "drop") return;
+  const under = document.elementFromPoint(payload.position.x / devicePixelRatio, payload.position.y / devicePixelRatio)?.closest(".files");
+  [...views].find((view) => view.root === under)?.receive(payload.paths);
+});

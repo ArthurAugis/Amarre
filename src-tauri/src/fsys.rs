@@ -1,0 +1,317 @@
+//! One set of operations for the local disk and for an SFTP server.
+//! The transfer engine and the file panes only know `Fs`.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use russh_sftp::client::SftpSession;
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::ssh::Connection;
+
+pub type Reader = Box<dyn AsyncRead + Send + Unpin>;
+pub type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    File,
+    Dir,
+    Symlink,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    pub kind: Kind,
+    pub size: u64,
+    /// Seconds since 1970.
+    pub modified: Option<u64>,
+    /// POSIX permission bits; absent locally.
+    pub mode: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub name: String,
+    #[serde(flatten)]
+    pub meta: Meta,
+}
+
+pub struct RemoteFs {
+    pub sftp: SftpSession,
+    /// The SFTP session lives as long as the SSH connection is not dropped.
+    pub _connection: Connection,
+}
+
+#[derive(Clone)]
+pub enum Fs {
+    Local,
+    Remote(Arc<RemoteFs>),
+}
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn absent(error: &SftpError) -> bool {
+    matches!(error, SftpError::Status(status) if status.status_code == StatusCode::NoSuchFile)
+}
+
+fn remote_meta(attrs: &FileAttributes) -> Meta {
+    let kind = if attrs.is_symlink() {
+        Kind::Symlink
+    } else if attrs.is_dir() {
+        Kind::Dir
+    } else {
+        Kind::File
+    };
+    Meta { kind, size: attrs.size.unwrap_or(0), modified: attrs.mtime.map(u64::from), mode: attrs.permissions.map(|bits| bits & 0o7777) }
+}
+
+fn local_meta(meta: &std::fs::Metadata) -> Meta {
+    // A junction counts as a link: `is_symlink` covers both.
+    let kind = if meta.file_type().is_symlink() {
+        Kind::Symlink
+    } else if meta.is_dir() {
+        Kind::Dir
+    } else {
+        Kind::File
+    };
+    let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    Meta { kind, size: meta.len(), modified: modified.map(|age| age.as_secs()), mode: None }
+}
+
+fn local_stat(result: std::io::Result<std::fs::Metadata>) -> Result<Option<Meta>, String> {
+    match result {
+        Ok(meta) => Ok(Some(local_meta(&meta))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(text(error)),
+    }
+}
+
+/// Resolves `..` without touching the disk.
+fn lexical(path: &Path) -> PathBuf {
+    let mut clean = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                clean.pop();
+            }
+            Component::CurDir => {}
+            other => clean.push(other),
+        }
+    }
+    clean
+}
+
+impl Fs {
+    pub fn separator(&self) -> &'static str {
+        match self {
+            Fs::Local => "\\",
+            Fs::Remote(_) => "/",
+        }
+    }
+
+    pub fn join(&self, dir: &str, name: &str) -> String {
+        if dir.ends_with(['/', '\\']) { format!("{dir}{name}") } else { format!("{dir}{}{name}", self.separator()) }
+    }
+
+    pub async fn home(&self) -> Result<String, String> {
+        match self {
+            Fs::Local => std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).ok_or_else(|| String::from("User folder not found")),
+            Fs::Remote(remote) => remote.sftp.canonicalize(".").await.map_err(text),
+        }
+    }
+
+    /// Without following links. `None` when the path does not exist.
+    pub async fn lstat(&self, path: &str) -> Result<Option<Meta>, String> {
+        match self {
+            Fs::Local => local_stat(tokio::fs::symlink_metadata(path).await),
+            Fs::Remote(remote) => match remote.sftp.symlink_metadata(path).await {
+                Ok(attrs) => Ok(Some(remote_meta(&attrs))),
+                Err(error) if absent(&error) => Ok(None),
+                Err(error) => Err(text(error)),
+            },
+        }
+    }
+
+    /// Following links. `None` when the path, or the link target, does not exist.
+    pub async fn stat(&self, path: &str) -> Result<Option<Meta>, String> {
+        match self {
+            Fs::Local => local_stat(tokio::fs::metadata(path).await),
+            Fs::Remote(remote) => match remote.sftp.metadata(path).await {
+                Ok(attrs) => Ok(Some(remote_meta(&attrs))),
+                Err(error) if absent(&error) => Ok(None),
+                Err(error) => Err(text(error)),
+            },
+        }
+    }
+
+    /// Links are listed as links, not as their target. Locally, an empty path lists the drives.
+    pub async fn list(&self, dir: &str) -> Result<Vec<Entry>, String> {
+        match self {
+            Fs::Local if dir.is_empty() => Ok(('A'..='Z')
+                .map(|letter| format!("{letter}:\\"))
+                .filter(|drive| Path::new(drive).exists())
+                .map(|name| Entry { name, meta: Meta { kind: Kind::Dir, size: 0, modified: None, mode: None } })
+                .collect()),
+            Fs::Local => {
+                let mut entries = Vec::new();
+                let mut reader = tokio::fs::read_dir(dir).await.map_err(text)?;
+                while let Some(entry) = reader.next_entry().await.map_err(text)? {
+                    // `DirEntry::metadata` does not follow links.
+                    if let Ok(meta) = entry.metadata().await {
+                        entries.push(Entry { name: entry.file_name().to_string_lossy().into_owned(), meta: local_meta(&meta) });
+                    }
+                }
+                Ok(entries)
+            }
+            Fs::Remote(remote) => Ok(remote
+                .sftp
+                .read_dir(dir)
+                .await
+                .map_err(text)?
+                .map(|entry| Entry { name: entry.file_name(), meta: remote_meta(&entry.metadata()) })
+                .filter(|entry| entry.name != "." && entry.name != "..")
+                .collect()),
+        }
+    }
+
+    pub async fn read_link(&self, path: &str) -> Result<String, String> {
+        match self {
+            Fs::Local => {
+                let target = tokio::fs::read_link(path).await.map_err(text)?;
+                let target = target.to_string_lossy();
+                // A junction returns its target as `\??\C:\...`.
+                Ok(target.strip_prefix("\\??\\").unwrap_or(&target).to_string())
+            }
+            Fs::Remote(remote) => remote.sftp.read_link(path).await.map_err(text),
+        }
+    }
+
+    /// No attribute is sent to the server: the remote umask decides the permissions.
+    pub async fn make_dir(&self, path: &str) -> Result<(), String> {
+        match self {
+            Fs::Local => tokio::fs::create_dir(path).await.map_err(text),
+            Fs::Remote(remote) => remote.sftp.create_dir(path).await.map_err(text),
+        }
+    }
+
+    /// Creates `link` pointing to `target` (path relative to the link's folder). Returns the kind of link created.
+    pub async fn make_link(&self, target: &str, link: &str, target_is_dir: bool) -> Result<&'static str, String> {
+        match self {
+            Fs::Local => {
+                use std::os::windows::fs::{symlink_dir, symlink_file};
+                let created = if target_is_dir { symlink_dir(target, link) } else { symlink_file(target, link) };
+                match created {
+                    Ok(()) => Ok("symbolic link"),
+                    // Without Developer Mode or administrator rights, Windows refuses symbolic links.
+                    // A junction needs no privilege, but only works for a folder and stores an absolute path.
+                    Err(_) if target_is_dir => {
+                        let folder = Path::new(link).parent().unwrap_or(Path::new(""));
+                        junction::create(lexical(&folder.join(target)), link).map(|()| "junction").map_err(text)
+                    }
+                    Err(error) => Err(format!("{error} (a link to a file requires Windows Developer Mode)")),
+                }
+            }
+            Fs::Remote(remote) => {
+                // ponytail: OpenSSH argument order (target then link), the reverse of the SFTP standard.
+                // A server following the standard to the letter would create the link backwards; the read-back below detects it.
+                remote.sftp.symlink(target, link).await.map_err(text)?;
+                match self.read_link(link).await {
+                    Ok(read) if read == target => Ok("symbolic link"),
+                    _ => Err(String::from("the server did not create the expected link")),
+                }
+            }
+        }
+    }
+
+    /// Removes a link without touching its target.
+    pub async fn remove_link(&self, path: &str) -> Result<(), String> {
+        match self {
+            // A folder link or a junction is removed like an empty folder.
+            Fs::Local => match tokio::fs::remove_dir(path).await {
+                Ok(()) => Ok(()),
+                Err(_) => tokio::fs::remove_file(path).await.map_err(text),
+            },
+            Fs::Remote(remote) => remote.sftp.remove_file(path).await.map_err(text),
+        }
+    }
+
+    pub async fn reader(&self, path: &str) -> Result<Reader, String> {
+        match self {
+            Fs::Local => Ok(Box::new(tokio::fs::File::open(path).await.map_err(text)?)),
+            Fs::Remote(remote) => Ok(Box::new(remote.sftp.open(path).await.map_err(text)?)),
+        }
+    }
+
+    /// Creates the file or empties it. An existing remote file keeps its permissions:
+    /// it is reopened as it is, with no attribute sent.
+    pub async fn writer(&self, path: &str) -> Result<Writer, String> {
+        match self {
+            Fs::Local => Ok(Box::new(tokio::fs::File::create(path).await.map_err(text)?)),
+            Fs::Remote(remote) => {
+                let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
+                Ok(Box::new(remote.sftp.open_with_flags(path, flags).await.map_err(text)?))
+            }
+        }
+    }
+
+    /// Carries over the source's modification time; only times are sent, never permissions.
+    pub async fn set_modified(&self, path: &str, seconds: u64) -> Result<(), String> {
+        match self {
+            Fs::Local => {
+                let file = std::fs::File::options().write(true).open(path).map_err(text)?;
+                file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds)).map_err(text)
+            }
+            Fs::Remote(remote) => {
+                let stamp = u32::try_from(seconds).ok();
+                let attrs = FileAttributes { atime: stamp, mtime: stamp, ..FileAttributes::empty() };
+                remote.sftp.set_metadata(path, attrs).await.map_err(text)
+            }
+        }
+    }
+
+    pub async fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        if self.lstat(to).await?.is_some() {
+            return Err(String::from("This name is already taken"));
+        }
+        match self {
+            Fs::Local => tokio::fs::rename(from, to).await.map_err(text),
+            Fs::Remote(remote) => remote.sftp.rename(from, to).await.map_err(text),
+        }
+    }
+
+    /// Remote only.
+    pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), String> {
+        match self {
+            Fs::Local => Err(String::from("POSIX permissions do not exist locally")),
+            Fs::Remote(remote) => {
+                let attrs = FileAttributes { permissions: Some(mode & 0o7777), ..FileAttributes::empty() };
+                remote.sftp.set_metadata(path, attrs).await.map_err(text)
+            }
+        }
+    }
+
+    /// Recursive deletion, remote only. A link is removed without its target being visited.
+    pub async fn remove(&self, path: &str) -> Result<(), String> {
+        let Fs::Remote(remote) = self else {
+            return Err(String::from("Local deletion is disabled: use File Explorer"));
+        };
+        let Some(meta) = self.lstat(path).await? else {
+            return Ok(());
+        };
+        if meta.kind != Kind::Dir {
+            return remote.sftp.remove_file(path).await.map_err(text);
+        }
+        for entry in self.list(path).await? {
+            Box::pin(self.remove(&self.join(path, &entry.name))).await?;
+        }
+        remote.sftp.remove_dir(path).await.map_err(text)
+    }
+}
