@@ -1,6 +1,8 @@
-// App settings: colour theme (built-in or made by the user) and interface size.
+// App settings: colour theme (built-in or made by the user), interface size and updates.
 // Kept in localStorage: every Amarre window shares it and hears the others' changes through the `storage` event.
 
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { el } from "./dom";
@@ -46,10 +48,12 @@ interface Settings {
   theme: string;
   custom: Theme[];
   zoom: number;
+  /** Look for a newer release when the app starts. */
+  updates: boolean;
 }
 
 function read(): Settings {
-  const defaults: Settings = { theme: "slate", custom: [], zoom: 1 };
+  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, updates: true };
   try {
     return { ...defaults, ...(JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Settings>) };
   } catch {
@@ -211,7 +215,69 @@ function render(): void {
         }),
       ),
     ),
+    ...updates(),
   );
+}
+
+// ---------------------------------------------------------------- updates
+
+let version = "";
+/** Newer release found by the last check, if any. */
+let found: { version: string; notes: string } | null = null;
+let updateStatus = "";
+let busy = false;
+
+/** Looks for a newer release. Silent when nothing is found, unless the user asked (`manual`). */
+async function checkUpdates(manual: boolean): Promise<void> {
+  busy = true;
+  if (manual) updateStatus = "Checking";
+  render();
+  try {
+    found = await invoke<typeof found>("update_check");
+    updateStatus = found ? `Version ${found.version} is available.` : manual ? "Amarre is up to date." : "";
+  } catch (error) {
+    updateStatus = manual ? `Could not check: ${String(error)}` : "";
+  }
+  busy = false;
+  const badge = document.getElementById("update-badge");
+  if (badge) badge.hidden = found === null;
+  render();
+}
+
+async function installUpdate(): Promise<void> {
+  busy = true;
+  updateStatus = "Downloading the update. Amarre restarts when it is installed.";
+  render();
+  try {
+    await invoke("update_install");
+  } catch (error) {
+    updateStatus = `Update failed: ${String(error)}`;
+  }
+  busy = false;
+  render();
+}
+
+function updates(): HTMLElement[] {
+  const auto = el("input", { type: "checkbox", id: "update-auto", className: "switch", checked: settings.updates });
+  auto.addEventListener("change", () => {
+    settings.updates = auto.checked;
+    save();
+  });
+  return [
+    el("h2", { textContent: "Updates" }),
+    el("label", { className: "switch-row" }, auto, "Check for updates when Amarre starts"),
+    el(
+      "div",
+      { className: "row update-row" },
+      el("button", { type: "button", textContent: "Check for updates", disabled: busy, onclick: () => checkUpdates(true) }),
+      ...(found ? [el("button", { type: "button", className: "primary", textContent: "Install and restart", disabled: busy, onclick: installUpdate })] : []),
+      el("span", { id: "update-status", role: "status", textContent: updateStatus }),
+    ),
+    el("p", {
+      className: "hint",
+      textContent: `${version ? `Amarre ${version}. ` : ""}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Installing closes the open sessions.`,
+    }),
+  ];
 }
 
 /** Draws the settings page in `root` and keeps it current. */
@@ -227,3 +293,9 @@ window.addEventListener("storage", (event) => {
   render();
 });
 apply();
+getVersion().then((value) => {
+  version = value;
+  render();
+});
+// One window asks, not each of them.
+if (settings.updates && getCurrentWebview().label === "main") checkUpdates(false);

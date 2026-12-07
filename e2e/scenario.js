@@ -845,6 +845,20 @@
     $(".tab-close").click();
     await sleep(300);
 
+    // --- mises à jour : la version debug reçoit une réponse fixe, sans réseau
+    $("#home-tab").click();
+    $("#nav-settings").click();
+    await check("mise à jour trouvée au lancement : signalée dans la barre latérale et les réglages", !$("#update-badge").hidden && $("#update-status").textContent.includes("9.9.9") && $("#update-auto").checked);
+    $("#update-auto").click();
+    await check("vérification au lancement désactivée et enregistrée", JSON.parse(localStorage.getItem("amarre.settings")).updates === false);
+    $("#update-auto").click();
+    await check("vérification au lancement réactivée", JSON.parse(localStorage.getItem("amarre.settings")).updates === true);
+    button($("#settings"), "Check for updates").click();
+    await until("vérification à la demande", () => $("#update-status").textContent === "Version 9.9.9 is available.");
+    button($("#settings"), "Install and restart").click();
+    await until("installation refusée en debug, message affiché", () => $("#update-status").textContent.includes("debug builds"));
+    $("#nav-hosts").click();
+
     // --- session enregistrée : l'app est tuée juste après, restart.js vérifie ce qu'elle retrouve
     await sleep(900);
     await check("tout fermé : session enregistrée vide", JSON.parse(await call("session_load")).chunks.length === 0);

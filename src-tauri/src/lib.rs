@@ -444,6 +444,51 @@ fn ssh_config_import(path: Option<String>) -> Result<ConfigImported, String> {
     Ok(ConfigImported { added, skipped: total - added, passwords })
 }
 
+/// A release newer than the running app.
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    version: String,
+    notes: String,
+}
+
+/// Asks the project's GitHub releases whether a newer signed version exists.
+/// The only request Amarre makes besides SSH connections: at startup unless turned off in Settings, or on demand.
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    // Debug builds never go to the network: the end-to-end scenario names the version to announce.
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        Ok(std::env::var("AMARRE_FAKE_UPDATE").ok().map(|version| UpdateInfo { version, notes: String::new() }))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        use tauri_plugin_updater::UpdaterExt;
+        let update = app.updater().map_err(|error| error.to_string())?.check().await.map_err(|error| error.to_string())?;
+        Ok(update.map(|update| UpdateInfo { version: update.version.clone(), notes: update.body.clone().unwrap_or_default() }))
+    }
+}
+
+/// Downloads the newer release, checks its signature against the key built into the app, installs it and restarts.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        Err(String::from("Updates are disabled in debug builds"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        use tauri_plugin_updater::UpdaterExt;
+        let update = app.updater().map_err(|error| error.to_string())?.check().await.map_err(|error| error.to_string())?;
+        let Some(update) = update else {
+            return Err(String::from("Amarre is already up to date"));
+        };
+        update.download_and_install(|_, _| {}, || {}).await.map_err(|error| error.to_string())?;
+        app.restart()
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let store = windows_native_keyring_store::Store::new().expect("Windows Credential Manager unavailable");
@@ -451,6 +496,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::new(Sessions::default()))
         .manage(Files::default())
         .manage(Moves::default())
@@ -466,6 +512,8 @@ pub fn run() {
             window_open,
             move_take,
             session_save,
+            update_check,
+            update_install,
             session_load,
             ssh_write,
             ssh_resize,

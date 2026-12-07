@@ -23,6 +23,7 @@ id_ed25519*
 !.vscode/extensions.json
 .idea/
 .claude/
+.impeccable/
 *.sw?
 .DS_Store
 Thumbs.db

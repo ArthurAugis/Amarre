@@ -1,9 +1,13 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the Windows installer and attaches it to a draft GitHub release.
+# Builds the signed Windows installer and publishes a GitHub release with the updater manifest (latest.json),
+# which is what offers the update to installed copies of Amarre.
+# Runs when a tag such as v0.2.0 is pushed, or by hand from the Actions tab: the release is then named
+# after the version in src-tauri/tauri.conf.json, and its tag is created if missing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -28,13 +32,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build the installer
-        run: npm run tauri build -- --bundles nsis
-
-      - name: Publish the draft release
-        uses: softprops/action-gh-release@v2
+      - name: Build, sign and publish the release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          draft: true
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: src-tauri/target/release/bundle/nsis/*-setup.exe
+          tagName: v__VERSION__
+          releaseName: Amarre v__VERSION__
+          releaseDraft: false
+          args: --bundles nsis

@@ -4,7 +4,7 @@ A local-first SSH and SFTP client for Windows, built with Rust and Tauri 2.
 
 No account, no cloud, no sync. Hosts, keys and settings stay on your machine, and they only leave it in a file you export yourself.
 
-![Hosts page](e2e/amarre-accueil.png)
+![Hosts page](docs/screenshots/hosts.png)
 
 ## Features
 
@@ -30,22 +30,26 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 **Interface**
 - Five built-in themes, plus custom themes with editable colours
 - Interface size from 80 % to 150 %
+- Built-in updates from GitHub releases, checked at startup (optional) or on demand
 - Custom title bar, menus, dropdowns and tooltips
 
-![Split terminals](e2e/amarre-terminal.png)
+![Split terminals with the command history panel](docs/screenshots/terminal.png)
 
-![File transfer between two panes](e2e/amarre-fichiers.png)
+![File transfer between two panes](docs/screenshots/files.png)
+
+![Settings: themes and interface size](docs/screenshots/settings.png)
 
 ## Security
 
 - Passwords and key passphrases are stored in the Windows Credential Manager, never in configuration files.
 - The server host key is checked on every connection against a `known_hosts` file. An unknown key is shown with its fingerprint and must be accepted; a changed key blocks the connection.
 - Export files that contain keys or passwords are always encrypted with a passphrase ([age](https://age-encryption.org)).
-- The app makes no network request other than the SSH connections you open.
+- Besides the SSH connections you open, the app makes a single request: it asks this repository's GitHub releases whether a newer version exists. It sends nothing about you or your hosts, and can be turned off in Settings.
+- Updates are signed; the app refuses one whose signature does not match the key it was built with.
 
 ## Installation
 
-Build the installer from source (see below), then run `Amarre_0.1.0_x64-setup.exe`.
+Download the latest `Amarre_x.y.z_x64-setup.exe` from the [releases page](https://github.com/ArthurAugis/Amarre/releases) and run it, or build it from source (see below). Later versions install from Settings, under Updates.
 
 The installer is not code-signed, so Windows SmartScreen shows a warning on first run.
 
@@ -69,10 +73,10 @@ Run in development mode:
 npm run tauri dev
 ```
 
-Build the release executable and the NSIS installer:
+Build the release executable and the NSIS installer. The bundler signs the update artifacts, so it needs the signing key; without it, use `--no-bundle` to get the executable alone:
 
 ```powershell
-npm run tauri build -- --bundles nsis
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\amarre.key" -Raw; $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""; npm run tauri build -- --bundles nsis
 ```
 
 Output:
@@ -126,6 +130,7 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 src/              Interface (TypeScript, CSS)
 src-tauri/src/    Backend (Rust): SSH, SFTP, transfers, keychain, import and export
 e2e/              End-to-end scenario and its runner
+docs/screenshots/ Images of this README
 ```
 
 ## Known limitations

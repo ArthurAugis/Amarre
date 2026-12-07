@@ -30,6 +30,7 @@ russh-sftp = "4.0.0"
 junction = "2.1.0"
 age = "0.13.0"
 getrandom = "0.3"
+tauri-plugin-updater = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
