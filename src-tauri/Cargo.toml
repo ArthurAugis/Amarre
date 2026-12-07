@@ -29,7 +29,7 @@ windows-native-keyring-store = "1.1.0"
 russh-sftp = "4.0.0"
 junction = "2.1.0"
 age = "0.13.0"
-getrandom = "0.3"
+getrandom = "0.4"
 tauri-plugin-updater = "2"
 
 
