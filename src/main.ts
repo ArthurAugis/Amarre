@@ -37,6 +37,7 @@ type ConnectError =
   | { kind: "unknownHost"; fingerprint: string }
   | { kind: "hostKeyChanged"; line: number }
   | { kind: "authFailed" }
+  | { kind: "interactive"; name: string; instructions: string; questions: { prompt: string; echo: boolean }[] }
   | { kind: "other"; message: string };
 
 /** A pane: a terminal, files (`files`), or a picker while both are null. */
@@ -622,6 +623,27 @@ function askTrust(host: Host, fingerprint: string): Promise<boolean> {
   return answer;
 }
 
+const questionsDialog = byId<HTMLDialogElement>("questions");
+
+/** Questions the server asks at login (one-time code and the like). `null`: the user gave up. Queued like the trust question. */
+function askQuestions(host: Host, asked: Extract<ConnectError, { kind: "interactive" }>): Promise<string[] | null> {
+  const answer = trustQueue.then(
+    () =>
+      new Promise<string[] | null>((resolve) => {
+        const inputs = asked.questions.map((question) => el("input", { type: question.echo ? "text" : "password", required: true }));
+        byId("questions-title").textContent = `${host.name} asks`;
+        byId("questions-note").textContent = [asked.name, asked.instructions].filter(Boolean).join(": ");
+        byId("questions-fields").replaceChildren(...asked.questions.map((question, index) => el("label", { className: "wide" }, `${question.prompt.trim()} `, inputs[index])));
+        questionsDialog.returnValue = "cancel";
+        questionsDialog.addEventListener("close", () => resolve(questionsDialog.returnValue === "answer" ? inputs.map((input) => input.value) : null), { once: true });
+        questionsDialog.showModal();
+        inputs[0]?.focus();
+      }),
+  );
+  trustQueue = answer;
+  return answer;
+}
+
 // ---------------------------------------------------------------- panes
 
 type Direction = "row" | "column";
@@ -648,6 +670,8 @@ function describe(error: ConnectError): string {
       return `Server key changed (known_hosts line ${error.line}): connection refused`;
     case "unknownHost":
       return "Connection cancelled: host not trusted";
+    case "interactive":
+      return "Connection cancelled: the server asks for a code at login";
     case "other":
       return error.message;
   }
@@ -705,7 +729,7 @@ async function attach(pane: Pane, sessionId: number): Promise<void> {
 }
 
 /** `attempt`: 0 when the user asked, otherwise the rank of this automatic reconnection. */
-async function connect(pane: Pane, trustFingerprint: string | null = null, attempt = 0): Promise<void> {
+async function connect(pane: Pane, trustFingerprint: string | null = null, attempt = 0, answers: string[] = []): Promise<void> {
   const { host, term } = pane;
   if (host === null || term === null) return;
   // Whoever connects, a waiting retry is no longer needed.
@@ -722,6 +746,7 @@ async function connect(pane: Pane, trustFingerprint: string | null = null, attem
       cols: term.cols,
       rows: term.rows,
       trustFingerprint,
+      answers,
       onEvent,
     });
     if (!paneByEl.has(pane.el)) {
@@ -734,7 +759,11 @@ async function connect(pane: Pane, trustFingerprint: string | null = null, attem
   } catch (caught) {
     const error = caught as ConnectError;
     if (error.kind === "unknownHost" && paneByEl.has(pane.el) && (await askTrust(host, error.fingerprint))) {
-      return connect(pane, error.fingerprint);
+      return connect(pane, error.fingerprint, attempt, answers);
+    }
+    if (error.kind === "interactive" && paneByEl.has(pane.el)) {
+      const more = await askQuestions(host, error);
+      if (more !== null) return connect(pane, null, attempt, [...answers, ...more]);
     }
     setState(pane, "closed");
     // Only a failure of the network is worth another try: a refused password or key would be refused again.
@@ -1002,6 +1031,7 @@ function startFiles(pane: Pane, host: Host | null, path?: string): void {
     host,
     path,
     askTrust: (fingerprint) => askTrust(host!, fingerprint),
+    askQuestions: (asked) => askQuestions(host!, asked as Extract<ConnectError, { kind: "interactive" }>),
     describe: (error) => describe(error as ConnectError),
     onState: (state) => setState(pane, state),
   });

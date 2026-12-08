@@ -155,6 +155,35 @@
     await until("echo", () => screen().includes("hello"));
     await check("input sent back", true);
 
+    // --- two-factor login: the server asks a code after the password, a dialog passes the question on
+    $("#home-tab").click();
+    $("#new-host").click();
+    fillHost({ name: "Two factor", address: "127.0.0.1", port: "2222", user: "otp", group: "", auth: "password", password: "secret" });
+    await save();
+    await until("two-factor host listed", () => hostNames().includes("Two factor"));
+    const questions = $("#questions");
+    const answerCode = async (code) => {
+      await until("question dialog", () => questions.open);
+      questions.querySelector("input").value = code;
+      questions.querySelector("button[value=answer]").click();
+    };
+    $$(".host-open").find((row) => row.textContent.includes("Two factor")).click();
+    await until("question dialog", () => questions.open);
+    await check("the question of the server is shown", $("#questions-title").textContent === "Two factor asks" && questions.querySelector("label").textContent.trim() === "Verification code:" && questions.querySelector("input").type === "text", questions.textContent);
+    await answerCode("000000");
+    await until("wrong code refused", () => screen().includes("Authentication refused"));
+    type("\r");
+    await answerCode("123456");
+    await until("connected with the code", () => state(0) === "connected");
+    await check("two-factor login: terminal open", screen().includes("Amarre test server"));
+    $$(".tab-close").at(-1).click();
+    $("#home-tab").click();
+    editRow("Two factor");
+    $("#delete-host").click();
+    $("#delete-host").click();
+    await until("two-factor host deleted", () => !hostNames().includes("Two factor"));
+    $(".tab-select").click();
+
     // --- second tab
     $(".host-open").click();
     await until("second tab connected", () => $$(".tab").length === 2 && state(0) === "connected");

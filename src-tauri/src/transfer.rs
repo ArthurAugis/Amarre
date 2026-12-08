@@ -366,6 +366,7 @@ mod tests {
             user: "test".into(),
             auth: Auth::Password { password: testserver::PASSWORD.into() },
             trust_fingerprint: None,
+            answers: Vec::new(),
         };
         Fs::Remote(Arc::new(ssh::sftp(target, known_hosts).await.unwrap()))
     }

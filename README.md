@@ -28,6 +28,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Sort by name, size, date or permissions
 
 **Hosts and keys**
+- Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
 - Hosts as cards, with groups, colours and search
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Import from `~/.ssh/config`

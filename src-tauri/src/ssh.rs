@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use russh::client::KeyboardInteractiveAuthResponse as Asked;
 use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts};
-use russh::{ChannelMsg, Disconnect, client};
+use russh::{ChannelMsg, Disconnect, MethodKind, client};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -26,15 +27,36 @@ pub struct Target {
     pub auth: Auth,
     /// SHA256 fingerprint the user has just accepted for an unknown host.
     pub trust_fingerprint: Option<String>,
+    /// What the user answered to the questions of the server (one-time code and the like), in the order asked.
+    pub answers: Vec<String>,
+}
+
+/// A question the server asks at login; `echo`: the answer may be shown while typed.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Question {
+    pub prompt: String,
+    pub echo: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ConnectError {
-    UnknownHost { fingerprint: String },
-    HostKeyChanged { line: usize },
+    UnknownHost {
+        fingerprint: String,
+    },
+    HostKeyChanged {
+        line: usize,
+    },
     AuthFailed,
-    Other { message: String },
+    /// The server asks questions nobody answered yet: connect again with the answers.
+    Interactive {
+        name: String,
+        instructions: String,
+        questions: Vec<Question>,
+    },
+    Other {
+        message: String,
+    },
 }
 
 /// Reason given when a session ends without the shell exiting or the app closing it: the interface reconnects.
@@ -127,8 +149,12 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
     let mut session =
         tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| ConnectError::other("Connection timed out"))?.map_err(&explain)?;
 
+    let mut saved_password = None;
     let auth = match target.auth {
-        Auth::Password { password } => session.authenticate_password(&target.user, password).await,
+        Auth::Password { password } => {
+            saved_password = Some(password.clone());
+            session.authenticate_password(&target.user, password).await
+        }
         Auth::Key { path, passphrase } => {
             let key = keys::load_secret_key(expand_home(&path), passphrase.as_deref())
                 .map_err(|error| ConnectError::other(format!("Cannot read key: {error}")))?;
@@ -137,10 +163,48 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
         }
     }
     .map_err(&explain)?;
-    if !auth.success() {
-        return Err(ConnectError::AuthFailed);
+    match auth {
+        client::AuthResult::Success => Ok(session),
+        // Password or key alone is not enough (one-time code), or the server only takes passwords as questions (PAM).
+        client::AuthResult::Failure { remaining_methods, .. } if remaining_methods.contains(&MethodKind::KeyboardInteractive) => {
+            answer_questions(&mut session, &target.user, saved_password, target.answers).await.map_err(|error| match error {
+                Refusal::Transport(error) => explain(error),
+                Refusal::Known(error) => error,
+            })?;
+            Ok(session)
+        }
+        client::AuthResult::Failure { .. } => Err(ConnectError::AuthFailed),
     }
-    Ok(session)
+}
+
+enum Refusal {
+    Transport(russh::Error),
+    Known(ConnectError),
+}
+
+/// Keyboard-interactive authentication. The saved password answers a lone password question by itself;
+/// every other question takes the next of `answers`, and when they run out the questions go back to the user.
+async fn answer_questions(session: &mut Connection, user: &str, mut password: Option<String>, answers: Vec<String>) -> Result<(), Refusal> {
+    let mut answers = answers.into_iter();
+    let mut asked = session.authenticate_keyboard_interactive_start(user, None).await.map_err(Refusal::Transport)?;
+    loop {
+        let responses = match asked {
+            Asked::Success => return Ok(()),
+            Asked::Failure { .. } => return Err(Refusal::Known(ConnectError::AuthFailed)),
+            Asked::InfoRequest { name, instructions, prompts } => {
+                let for_password = matches!(&prompts[..], [one] if !one.echo && one.prompt.to_lowercase().contains("password"));
+                if let Some(password) = password.take_if(|_| for_password) {
+                    vec![password]
+                } else if answers.len() >= prompts.len() {
+                    answers.by_ref().take(prompts.len()).collect()
+                } else {
+                    let questions = prompts.into_iter().map(|each| Question { prompt: each.prompt, echo: each.echo }).collect();
+                    return Err(Refusal::Known(ConnectError::Interactive { name, instructions, questions }));
+                }
+            }
+        };
+        asked = session.authenticate_keyboard_interactive_respond(responses).await.map_err(Refusal::Transport)?;
+    }
 }
 
 /// SFTP session on its own connection. Dropping the `RemoteFs` closes the connection.
@@ -241,7 +305,14 @@ mod tests {
     }
 
     fn target(port: u16, password: &str, trust_fingerprint: Option<String>) -> Target {
-        Target { host: HOST.into(), port, user: "test".into(), auth: Auth::Password { password: password.into() }, trust_fingerprint }
+        Target {
+            host: HOST.into(),
+            port,
+            user: "test".into(),
+            auth: Auth::Password { password: password.into() },
+            trust_fingerprint,
+            answers: Vec::new(),
+        }
     }
 
     async fn connect(target: Target, file: PathBuf, on_event: impl Fn(Event) + Send + 'static) -> Result<mpsc::UnboundedSender<Cmd>, ConnectError> {
@@ -287,6 +358,31 @@ mod tests {
 
         // The key has been saved: the fingerprint is no longer needed.
         assert!(connect(target(port, "secret", None), file, |_| {}).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn questions_of_the_server_go_to_the_user_and_the_saved_password_answers_its_own() {
+        let port = start_server().await;
+        let file = known_hosts_file("questions");
+        known_hosts::learn_known_hosts_path(HOST, port, testserver::host_key().public_key(), &file).unwrap();
+        let attempt = |user: &str, answers: &[&str]| {
+            let target = Target { user: user.into(), answers: answers.iter().map(|each| each.to_string()).collect(), ..target(port, "secret", None) };
+            let file = file.clone();
+            async move { open(target, file).await.err() }
+        };
+        let code = |name: &str| {
+            let questions = vec![Question { prompt: "Verification code: ".into(), echo: true }];
+            Some(ConnectError::Interactive { name: name.into(), instructions: String::new(), questions })
+        };
+
+        // "otp": the password is accepted, then a one-time code is asked.
+        assert_eq!(attempt("otp", &[]).await, code("Two-factor"));
+        assert_eq!(attempt("otp", &["000000"]).await, Some(ConnectError::AuthFailed));
+        assert_eq!(attempt("otp", &[testserver::CODE]).await, None);
+
+        // "pam": the password itself is a question; the saved one answers it, only the code is left to the user.
+        assert_eq!(attempt("pam", &[]).await, code("Two-factor"));
+        assert_eq!(attempt("pam", &[testserver::CODE]).await, None);
     }
 
     #[tokio::test]

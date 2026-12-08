@@ -48,6 +48,8 @@ export interface FilesOptions {
   /** Null: local disk. */
   host: { id: string; name: string } | null;
   askTrust(fingerprint: string): Promise<boolean>;
+  /** Questions of the server at login, passed as received; `null` when the user gave up. */
+  askQuestions(asked: unknown): Promise<string[] | null>;
   describe(error: unknown): string;
   onState(state: "connecting" | "connected" | "closed"): void;
   /** Folder to open instead of the home folder: where the pane was before moving to this window. */
@@ -660,7 +662,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (event.key === "Enter") load(pathInput.value.trim());
   });
 
-  async function connect(trustFingerprint: string | null = null): Promise<void> {
+  async function connect(trustFingerprint: string | null = null, answers: string[] = []): Promise<void> {
     options.onState("connecting");
     message.textContent = "Connecting";
     try {
@@ -668,7 +670,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
         view.fs = { kind: "local" };
         view.path = await invoke<string>("fs_home", { fs: view.fs });
       } else {
-        const opened = await invoke<{ id: number; home: string }>("sftp_open", { hostId: options.host.id, trustFingerprint });
+        const opened = await invoke<{ id: number; home: string }>("sftp_open", { hostId: options.host.id, trustFingerprint, answers });
         if (!views.has(view)) return void invoke("sftp_close", { id: opened.id }); // pane closed in the meantime
         view.fs = { kind: "remote", id: opened.id };
         view.path = opened.home;
@@ -678,7 +680,11 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     } catch (caught) {
       const error = caught as { kind?: string; fingerprint?: string };
       if (error.kind === "unknownHost" && views.has(view) && (await options.askTrust(error.fingerprint!))) {
-        return connect(error.fingerprint);
+        return connect(error.fingerprint, answers);
+      }
+      if (error.kind === "interactive" && views.has(view)) {
+        const more = await options.askQuestions(caught);
+        if (more !== null) return connect(null, [...answers, ...more]);
       }
       options.onState("closed");
       message.replaceChildren(`${options.describe(caught)} `, button("Retry", () => connect()));

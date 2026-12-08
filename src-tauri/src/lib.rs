@@ -73,7 +73,7 @@ fn host_delete(id: String) -> Result<(), String> {
 }
 
 /// The secret is read here, from the Credential Manager: it never goes through the interface.
-fn target_for(host_id: &str, trust_fingerprint: Option<String>) -> Result<(Target, std::path::PathBuf), ConnectError> {
+fn target_for(host_id: &str, trust_fingerprint: Option<String>, answers: Vec<String>) -> Result<(Target, std::path::PathBuf), ConnectError> {
     let host = hosts::default_file().and_then(|file| hosts::find(&file, host_id)).map_err(ConnectError::other)?;
     let secret = hosts::secret(host_id).map_err(ConnectError::other)?;
     let auth = match host.auth {
@@ -81,7 +81,7 @@ fn target_for(host_id: &str, trust_fingerprint: Option<String>) -> Result<(Targe
         HostAuth::Key { path } => Auth::Key { path, passphrase: secret },
     };
     let known_hosts_file = ssh::default_known_hosts().ok_or_else(|| ConnectError::other("User folder not found"))?;
-    Ok((Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint }, known_hosts_file))
+    Ok((Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint, answers }, known_hosts_file))
 }
 
 /// Terminal output is sent as raw bytes (an ArrayBuffer on the interface side),
@@ -92,10 +92,11 @@ async fn ssh_connect(
     cols: u32,
     rows: u32,
     trust_fingerprint: Option<String>,
+    answers: Vec<String>,
     on_event: Channel<InvokeResponseBody>,
     sessions: State<'_, Arc<Sessions>>,
 ) -> Result<u32, ConnectError> {
-    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint)?;
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers)?;
     let id = sessions.next_id.fetch_add(1, Ordering::Relaxed);
     let registry = Arc::clone(&sessions);
 
@@ -283,7 +284,7 @@ fn move_take(window: tauri::Window, moves: State<'_, Moves>) -> Vec<String> {
 /// Past commands of the host's account, most recent first. Read-only, on a connection of its own.
 #[tauri::command]
 async fn ssh_history(host_id: String) -> Result<Vec<String>, ConnectError> {
-    let (target, known_hosts_file) = target_for(&host_id, None)?;
+    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
     Ok(history::parse(&ssh::exec(target, known_hosts_file, history::COMMAND).await?))
 }
 
@@ -310,7 +311,7 @@ async fn tunnel_start(
     if app.state::<Tunnels>().0.lock().unwrap().contains_key(&id) {
         return Ok(());
     }
-    let (target, known_hosts_file) = target_for(&host_id, None)?;
+    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
     let tunnel = tunnel::open(target, known_hosts_file, local_port).await?;
     {
         // The lock is held until the task is registered: it cannot remove itself before that.
@@ -388,8 +389,13 @@ struct SftpOpened {
 }
 
 #[tauri::command]
-async fn sftp_open(host_id: String, trust_fingerprint: Option<String>, files: State<'_, Files>) -> Result<SftpOpened, ConnectError> {
-    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint)?;
+async fn sftp_open(
+    host_id: String,
+    trust_fingerprint: Option<String>,
+    answers: Vec<String>,
+    files: State<'_, Files>,
+) -> Result<SftpOpened, ConnectError> {
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers)?;
     let fs = Fs::Remote(Arc::new(ssh::sftp(target, known_hosts_file).await?));
     let home = fs.home().await.map_err(ConnectError::other)?;
     let id = files.next_id.fetch_add(1, Ordering::Relaxed);

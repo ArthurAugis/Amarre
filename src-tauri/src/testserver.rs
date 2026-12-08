@@ -10,11 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{self, Msg, Server as _, Session};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode};
 use tokio::net::TcpListener;
 
 pub const PASSWORD: &str = "secret";
+/// One-time code asked from the users "otp" (after the password) and "pam" (after a password question).
+pub const CODE: &str = "123456";
 pub const HOME: &str = "/home/test";
 /// What a 022 umask gives a file or folder created without an explicit mode.
 pub const NEW_FILE_MODE: u32 = 0o644;
@@ -90,20 +92,56 @@ struct Client {
     channels: HashMap<ChannelId, Channel<Msg>>,
     /// Only shell channels echo what they receive.
     shells: Vec<ChannelId>,
+    /// What this user has proven so far: nothing, the password, or everything.
+    password_given: bool,
 }
 
 impl server::Server for Listener {
     type Handler = Client;
     fn new_client(&mut self, _: Option<SocketAddr>) -> Client {
-        Client { tree: self.0.clone(), channels: HashMap::new(), shells: Vec::new() }
+        Client { tree: self.0.clone(), channels: HashMap::new(), shells: Vec::new(), password_given: false }
     }
 }
 
 impl server::Handler for Client {
     type Error = russh::Error;
 
-    async fn auth_password(&mut self, _user: &str, password: &str) -> Result<server::Auth, Self::Error> {
-        Ok(if password == PASSWORD { server::Auth::Accept } else { server::Auth::reject() })
+    async fn auth_password(&mut self, user: &str, password: &str) -> Result<server::Auth, Self::Error> {
+        let questions = Some(MethodSet::from(&[MethodKind::KeyboardInteractive][..]));
+        Ok(match user {
+            // PAM style: passwords are only taken as answers to a question.
+            "pam" => server::Auth::Reject { proceed_with_methods: questions, partial_success: false },
+            _ if password != PASSWORD => server::Auth::reject(),
+            "otp" => {
+                self.password_given = true;
+                server::Auth::Reject { proceed_with_methods: questions, partial_success: true }
+            }
+            _ => server::Auth::Accept,
+        })
+    }
+
+    /// Questions of the users "pam" (password, then code) and "otp" (code, once the password was accepted).
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        user: &str,
+        _submethods: &str,
+        response: Option<server::Response<'a>>,
+    ) -> Result<server::Auth, Self::Error> {
+        let ask = |name: &'static str, prompt: &'static str, echo: bool| server::Auth::Partial {
+            name: name.into(),
+            instructions: "".into(),
+            prompts: vec![(prompt.into(), echo)].into(),
+        };
+        let answer = response.and_then(|mut answers| answers.next()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        Ok(match (user, self.password_given, answer.as_deref()) {
+            ("pam", false, None) => ask("Password", "Password: ", false),
+            ("pam", false, Some(PASSWORD)) | ("otp", true, None) => {
+                self.password_given = true;
+                ask("Two-factor", "Verification code: ", true)
+            }
+            ("pam" | "otp", true, Some(CODE)) => server::Auth::Accept,
+            _ => server::Auth::reject(),
+        })
     }
 
     // russh has already verified the signature: any proven key is accepted.

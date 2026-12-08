@@ -76,6 +76,7 @@ mod tests {
             user: "test".into(),
             auth: Auth::Password { password: testserver::PASSWORD.into() },
             trust_fingerprint,
+            answers: Vec::new(),
         }
     }
 
