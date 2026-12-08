@@ -821,7 +821,24 @@
     $$("[role=menuitem]")[0].click();
     answer(pane, "note.txt");
     await until("file created from the menu", () => row(pane, "note.txt")?.dataset.kind === "file");
-    $$("[role=menuitem]").length;
+    // --- built-in editor: double click on a file, text saved on the server
+    row(pane, "note.txt").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until("editor opened on the file", () => $("dialog.editor")?.open && document.activeElement === $(".editor-text"));
+    const editor = $("dialog.editor");
+    const editorNote = () => editor.querySelector(".editor-note").textContent;
+    await check("editor: empty file, its path as title", $(".editor-text").value === "" && editor.querySelector("h2").textContent.endsWith("/home/test/note.txt"), editor.querySelector("h2").textContent);
+    $(".editor-text").value = "line one\nline two";
+    $(".editor-text").dispatchEvent(new Event("input", { bubbles: true }));
+    button(editor, "Close").click();
+    await check("editor: unsaved text is not thrown away at the first Close", editor.open && editorNote().startsWith("Unsaved changes"), editorNote());
+    $(".editor-text").dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    await until("editor: saved with Ctrl+S", () => editorNote() === "Saved");
+    await until("file list refreshed behind the editor", () => row(pane, "note.txt").children[1].textContent === "17 B");
+    button(editor, "Close").click();
+    await check("editor closed once saved", $("dialog.editor") === null);
+    menuOn(row(pane, "note.txt"), "Edit");
+    await until("editor reopened from the menu, with the saved text", () => $(".editor-text")?.value === "line one\nline two");
+    button($("dialog.editor"), "Close").click();
     menuOn(pane.querySelector(".files-list"), "New file");
     answer(pane, "note.txt");
     await until("creation refused on a taken name", () => pane.querySelector(".files-message").textContent.includes("already taken"));

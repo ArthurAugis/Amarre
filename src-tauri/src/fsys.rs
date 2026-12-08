@@ -54,6 +54,9 @@ pub enum Fs {
     Remote(Arc<RemoteFs>),
 }
 
+/// Largest file the built-in editor opens.
+const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
+
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -262,6 +265,45 @@ impl Fs {
         }
     }
 
+    /// A text file, for the built-in editor, with the modification time it had. Refuses what the editor would
+    /// damage or choke on: anything but UTF-8, and files over `EDIT_LIMIT`.
+    pub async fn read_text(&self, path: &str) -> Result<(String, Option<u64>), String> {
+        use tokio::io::AsyncReadExt;
+        let too_large = || format!("Too large for the built-in editor ({} MB at most)", EDIT_LIMIT / 1024 / 1024);
+        let meta = self.stat(path).await?.ok_or("File not found")?;
+        if meta.kind != Kind::File {
+            return Err(String::from("Not a file"));
+        }
+        if meta.size > EDIT_LIMIT {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        // The announced size is not trusted: reading stops just past the limit.
+        self.reader(path).await?.take(EDIT_LIMIT + 1).read_to_end(&mut bytes).await.map_err(text)?;
+        if bytes.len() as u64 > EDIT_LIMIT {
+            return Err(too_large());
+        }
+        let content = String::from_utf8(bytes).map_err(|_| String::from("Not a UTF-8 text file: the built-in editor would damage it"))?;
+        Ok((content, meta.modified))
+    }
+
+    /// Replaces the content of a text file and returns its new modification time. `expected`: the time it had
+    /// when it was read; when the file has changed since, nothing is written and `None` is returned.
+    // Limitation: written in place (permissions and owner are kept), so a connection lost during the write
+    // leaves the file cut short. The editor still holds the text: save again.
+    pub async fn write_text(&self, path: &str, content: &str, expected: Option<Option<u64>>) -> Result<Option<Option<u64>>, String> {
+        use tokio::io::AsyncWriteExt;
+        if let Some(expected) = expected
+            && self.stat(path).await?.and_then(|meta| meta.modified) != expected
+        {
+            return Ok(None);
+        }
+        let mut file = self.writer(path).await?;
+        file.write_all(content.as_bytes()).await.map_err(text)?;
+        file.shutdown().await.map_err(text)?;
+        Ok(Some(self.stat(path).await?.and_then(|meta| meta.modified)))
+    }
+
     /// Carries over the source's modification time; only times are sent, never permissions.
     pub async fn set_modified(&self, path: &str, seconds: u64) -> Result<(), String> {
         match self {
@@ -340,6 +382,33 @@ impl Fs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn text_files_are_read_and_written_back_unless_changed_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("amarre-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(path("a.txt"), "one\r\ntwo").unwrap();
+        std::fs::write(path("binary"), [0xff, 0xfe, 0x00]).unwrap();
+        std::fs::File::create(path("huge")).unwrap().set_len(EDIT_LIMIT + 1).unwrap();
+
+        let (content, modified) = Fs::Local.read_text(&path("a.txt")).await.unwrap();
+        assert_eq!(content, "one\r\ntwo");
+        assert!(Fs::Local.read_text(&path("binary")).await.unwrap_err().contains("UTF-8"));
+        assert!(Fs::Local.read_text(&path("huge")).await.unwrap_err().contains("Too large"));
+        assert!(Fs::Local.read_text(&path("absent")).await.is_err());
+        assert!(Fs::Local.read_text(&dir.to_string_lossy()).await.is_err());
+
+        // Changed by someone else since it was read: left alone, then overwritten on demand.
+        let stale = Some(modified.map(|seconds| seconds - 60));
+        assert_eq!(Fs::Local.write_text(&path("a.txt"), "mine", stale).await.unwrap(), None);
+        assert_eq!(std::fs::read_to_string(path("a.txt")).unwrap(), "one\r\ntwo");
+        assert!(Fs::Local.write_text(&path("a.txt"), "mine", Some(modified)).await.unwrap().is_some());
+        assert!(Fs::Local.write_text(&path("a.txt"), "forced", None).await.unwrap().is_some());
+        assert_eq!(std::fs::read_to_string(path("a.txt")).unwrap(), "forced");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn local_removal_is_recursive_and_never_follows_a_link() {

@@ -1200,6 +1200,36 @@ dialog pre {
   border-radius: 6px;
 }
 
+/* Built-in text editor: most of the window. */
+dialog.editor[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1100px, calc(100vw - 48px));
+  height: min(820px, calc(100vh - 48px));
+}
+
+dialog.editor h2 {
+  margin: 0;
+  overflow: hidden;
+  font: 600 12px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+textarea.editor-text {
+  flex: 1;
+  min-height: 0;
+  font-size: 13px;
+  tab-size: 4;
+  resize: none;
+}
+
+dialog .editor-note {
+  flex: 1;
+  margin: 0;
+}
+
 /* Editing a host opens as a drawer, against the right edge. */
 #host-dialog {
   width: min(400px, 100vw);

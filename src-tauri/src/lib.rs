@@ -362,6 +362,40 @@ async fn fs_mkdir(fs: FsRef, path: String, files: State<'_, Files>) -> Result<()
     files.get(&fs)?.make_dir(&path).await
 }
 
+#[derive(serde::Serialize)]
+struct TextFile {
+    content: String,
+    modified: Option<u64>,
+}
+
+/// A text file for the built-in editor.
+#[tauri::command]
+async fn fs_read_text(fs: FsRef, path: String, files: State<'_, Files>) -> Result<TextFile, String> {
+    let (content, modified) = files.get(&fs)?.read_text(&path).await?;
+    Ok(TextFile { content, modified })
+}
+
+#[derive(serde::Serialize)]
+struct TextSaved {
+    /// The file changed since it was read: nothing was written.
+    conflict: bool,
+    modified: Option<u64>,
+}
+
+/// Saves the editor's text. `modified`: what `fs_read_text` gave; `force` overwrites a file changed since.
+#[tauri::command]
+async fn fs_write_text(
+    fs: FsRef,
+    path: String,
+    content: String,
+    modified: Option<u64>,
+    force: bool,
+    files: State<'_, Files>,
+) -> Result<TextSaved, String> {
+    let written = files.get(&fs)?.write_text(&path, &content, if force { None } else { Some(modified) }).await?;
+    Ok(TextSaved { conflict: written.is_none(), modified: written.flatten() })
+}
+
 /// Creates an empty file. Never over an existing name: the writer would empty it.
 #[tauri::command]
 async fn fs_mkfile(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
@@ -622,6 +656,8 @@ pub fn run() {
             fs_rename,
             fs_delete,
             fs_size,
+            fs_read_text,
+            fs_write_text,
             drag_folder,
             drag_out,
             fs_chmod,

@@ -24,6 +24,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Conflict policy (overwrite, keep, overwrite if older) and symlink policy (recreate, copy contents, skip)
 - Drag and drop files and folders from Windows Explorer onto a remote pane, and from a pane out to Explorer
 - Right-click menu: new file, new folder, rename, copy, cut and paste on the server itself, permissions, delete, folder size
+- Built-in editor for text files, local or remote: double-click, edit, Ctrl+S
 - Sort by name, size, date or permissions
 
 **Hosts and keys**

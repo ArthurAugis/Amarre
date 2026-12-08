@@ -291,7 +291,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
           for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
         });
         // A link opens like a folder; if it leads to a file, the server will say so.
-        row.addEventListener("dblclick", () => entry.kind !== "file" && load(view.join(entry.name)));
+        row.addEventListener("dblclick", () => (entry.kind === "file" ? edit(entry.name) : load(view.join(entry.name))));
         return row;
       }),
     );
@@ -373,6 +373,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const count = selected.size;
     const items: MenuItem[] = [];
     if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
+    if (entry?.kind === "file" && count === 1) items.push(["Edit", () => edit(entry.name)]);
     if (count === 1) items.push(["Rename", rename, { stays: true }]);
     if (count > 0) {
       const pick = (cut: boolean) => () => (clipboard = { fs: view.fs!, host: options.host?.id ?? null, paths: [...selected].map((each) => view.join(each)), cut });
@@ -460,6 +461,84 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (here && pairs.some(([from, to]) => to.startsWith(from + separator))) return void (message.textContent = "A folder cannot be copied into itself");
     // On the same machine, through this pane's own connection: the pane the copy came from may be closed by now.
     await send(view, pairs, here ? view.fs : clip.fs);
+  }
+
+  /**
+   * Opens a text file in the built-in editor: a dialog over the window, saved back where the file is.
+   * Ctrl+S saves. A file changed on disk since it was opened, or unsaved text, each ask for a second click.
+   */
+  async function edit(name: string): Promise<void> {
+    const fs = view.fs;
+    const path = view.join(name);
+    let opened: { content: string; modified: number | null };
+    try {
+      opened = await invoke("fs_read_text", { fs, path });
+    } catch (error) {
+      return void (message.textContent = `${name}: ${String(error)}`);
+    }
+    // A textarea only knows "\n": Windows line endings are put back on save.
+    // Limitation: a file mixing both kinds of line endings comes out with one kind.
+    const windowsLines = opened.content.includes("\r\n");
+    let { modified } = opened;
+    let overwrite = false;
+    let discard = false;
+    const area = el("textarea", { className: "editor-text", spellcheck: false, ariaLabel: `Content of ${name}`, value: opened.content });
+    let saved = area.value;
+    const note = el("p", { className: "editor-note", role: "status" });
+    const save = async () => {
+      note.textContent = "Saving";
+      try {
+        const content = windowsLines ? area.value.replace(/\n/g, "\r\n") : area.value;
+        const typed = area.value;
+        const result = await invoke<{ conflict: boolean; modified: number | null }>("fs_write_text", { fs, path, content, modified, force: overwrite });
+        overwrite = result.conflict;
+        if (result.conflict) return void (note.textContent = "This file changed on disk since it was opened. Save again to overwrite it.");
+        modified = result.modified;
+        saved = typed;
+        note.textContent = "Saved";
+        if (view.fs === fs && view.join(name) === path) load(view.path);
+      } catch (error) {
+        note.textContent = String(error);
+      }
+    };
+    const close = () => {
+      if (area.value !== saved && !discard) {
+        discard = true;
+        return void (note.textContent = "Unsaved changes. Close again to discard them.");
+      }
+      dialog.remove();
+    };
+    area.addEventListener("input", () => {
+      discard = false;
+      note.textContent = "";
+    });
+    area.addEventListener("keydown", (event) => {
+      if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        save();
+      } else if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        // A tab character, as in a code editor. Escape then Tab leaves the field with the keyboard.
+        event.preventDefault();
+        area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
+        area.dispatchEvent(new Event("input"));
+      }
+    });
+    const dialog = el(
+      "dialog",
+      { className: "editor" },
+      el("h2", { textContent: `${view.label}: ${path}` }),
+      area,
+      el("div", { className: "row" }, note, el("button", { type: "button", className: "primary", textContent: "Save", title: "Ctrl+S", onclick: save }), el("button", { type: "button", textContent: "Close", onclick: close })),
+    );
+    // Escape goes through the same question about unsaved text.
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      close();
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    area.setSelectionRange(0, 0);
+    area.focus();
   }
 
   /** Adds up a folder: the total replaces "folder" in its row until the list is loaded again. */
