@@ -357,8 +357,25 @@ impl Fs {
         Ok(total)
     }
 
-    /// Recursive and permanent deletion (locally too: no Recycle Bin). A link is removed without its target being visited.
+    /// Deletion of a file or a whole folder: to the Recycle Bin on this computer, permanent on a server.
+    /// A link is removed without its target being visited.
     pub async fn remove(&self, path: &str) -> Result<(), String> {
+        // The end-to-end tests set the variable: their files must not pile up in the user's bin.
+        if matches!(self, Fs::Local) && std::env::var_os("AMARRE_NO_BIN").is_none() {
+            return match self.lstat(path).await? {
+                None => Ok(()),
+                Some(meta) if meta.kind == Kind::Symlink => self.remove_link(path).await,
+                Some(_) => {
+                    let path = path.to_owned();
+                    tokio::task::spawn_blocking(move || recycle(&path)).await.map_err(text)?
+                }
+            };
+        }
+        self.erase(path).await
+    }
+
+    /// Recursive and permanent deletion.
+    async fn erase(&self, path: &str) -> Result<(), String> {
         let Some(meta) = self.lstat(path).await? else {
             return Ok(());
         };
@@ -368,7 +385,7 @@ impl Fs {
             (Kind::File, Fs::Remote(remote)) => remote.sftp.remove_file(path).await.map_err(text),
             (Kind::Dir, _) => {
                 for entry in self.list(path).await? {
-                    Box::pin(self.remove(&self.join(path, &entry.name))).await?;
+                    Box::pin(self.erase(&self.join(path, &entry.name))).await?;
                 }
                 match self {
                     Fs::Local => tokio::fs::remove_dir(path).await.map_err(text),
@@ -377,6 +394,26 @@ impl Fs {
             }
         }
     }
+}
+
+/// Sends a file or a folder of this computer to the Recycle Bin, without any window of the shell.
+// Limitation: what the bin cannot hold (network drive, item larger than the bin) is deleted for good, as the shell
+// does once its warning is accepted; that warning is not shown here.
+fn recycle(path: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NO_UI, SHFILEOPSTRUCTW, SHFileOperationW};
+    // The shell wants a full path with backslashes, ended by two zeros (it is a list of paths).
+    let from: Vec<u16> = path.replace('/', "\\").encode_utf16().chain([0, 0]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NO_UI.0) as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if code != 0 || operation.fAnyOperationsAborted.as_bool() {
+        return Err(format!("Cannot move to the Recycle Bin (shell error {code})"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -423,8 +460,19 @@ mod tests {
         // Measured before it goes: the two files of the tree, not what the link leads to.
         std::fs::write(dir.join("gone/top.txt"), "four").unwrap();
         assert_eq!(Fs::Local.size(&dir.join("gone").to_string_lossy()).await.unwrap(), (5, 2));
-        Fs::Local.remove(&dir.join("gone").to_string_lossy()).await.unwrap();
+        Fs::Local.erase(&dir.join("gone").to_string_lossy()).await.unwrap();
         assert!(!dir.join("gone").exists());
+        assert!(dir.join("kept/data.txt").exists());
+
+        // To the Recycle Bin (one small folder left there by each run): gone from here, what its link leads to stays.
+        std::fs::create_dir_all(dir.join("binned")).unwrap();
+        std::fs::write(dir.join("binned/file.txt"), "x").unwrap();
+        junction::create(dir.join("kept"), dir.join("binned/link")).unwrap();
+        junction::create(dir.join("kept"), dir.join("alone")).unwrap();
+        Fs::Local.remove(&dir.join("binned").to_string_lossy()).await.unwrap();
+        Fs::Local.remove(&dir.join("alone").to_string_lossy()).await.unwrap();
+        Fs::Local.remove(&dir.join("absent").to_string_lossy()).await.unwrap();
+        assert!(!dir.join("binned").exists() && !dir.join("alone").exists());
         assert!(dir.join("kept/data.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

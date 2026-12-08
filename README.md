@@ -152,7 +152,7 @@ docs/screenshots/ Images of this README
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Windows reopen at the default place and size.
 - A remote tunnel listens on the loopback address of the server and leads to this computer only; the SOCKS proxy speaks SOCKS5 without authentication.
-- Deleting in the local file pane is permanent: files do not go to the Recycle Bin.
+- Deleting in the local file pane sends to the Recycle Bin, except what the bin cannot hold (network drive, item too large), deleted for good without a warning. Deleting on a server is always permanent.
 
 ## Contributing
 

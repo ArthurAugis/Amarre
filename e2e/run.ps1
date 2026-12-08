@@ -29,6 +29,7 @@ try {
     foreach ($script in "scenario.js", "restart.js") {
         $env:AMARRE_E2E = Join-Path $PSScriptRoot $script
         $env:AMARRE_FAKE_UPDATE = "9.9.9"
+        $env:AMARRE_NO_BIN = "1"
         Remove-Item $log -ErrorAction SilentlyContinue
         $app = Start-Process (Join-Path $root "src-tauri\target\debug\amarre.exe") -RedirectStandardOutput $log -PassThru
 
@@ -44,7 +45,7 @@ try {
 finally {
     $env:USERPROFILE = $saved.USERPROFILE
     $env:APPDATA = $saved.APPDATA
-    Remove-Item Env:AMARRE_E2E, Env:AMARRE_FAKE_UPDATE -ErrorAction SilentlyContinue
+    Remove-Item Env:AMARRE_E2E, Env:AMARRE_FAKE_UPDATE, Env:AMARRE_NO_BIN -ErrorAction SilentlyContinue
     foreach ($process in $app, $server) {
         if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force }
     }
