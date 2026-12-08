@@ -550,6 +550,7 @@ button.nav-item:hover {
 
 /* Card actions: visible on hover or with the keyboard. */
 .host-files,
+.host-deploy,
 .host-edit {
   position: absolute;
   top: 17px;
@@ -564,6 +565,10 @@ button.nav-item:hover {
 
 .host-files {
   right: 42px;
+}
+
+.host-deploy {
+  right: 72px;
 }
 
 .host:hover .icon,

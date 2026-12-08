@@ -32,6 +32,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
 - Hosts as cards, with groups, colours and search
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
+- Authorise a key on a host in one click, like `ssh-copy-id`
 - Import from `~/.ssh/config`
 - Tunnels: local port forwarding (`ssh -L`) through a host, started and stopped from their own page
 - Encrypted export and import of hosts, keys, passwords and custom themes in a single file

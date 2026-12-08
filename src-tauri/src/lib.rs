@@ -572,6 +572,21 @@ fn key_generate(name: String, passphrase: String) -> Result<keys::KeyInfo, Strin
     keys::generate(&keys::default_dir()?, &name, &passphrase)
 }
 
+/// Authorises a key of the keychain on a host, with the host's current login. `true`: added; `false`: it was already there.
+#[tauri::command]
+async fn key_deploy(name: String, host_id: String) -> Result<bool, ConnectError> {
+    let keys = keys::default_dir().and_then(|dir| keys::list(&dir)).map_err(ConnectError::other)?;
+    let key = keys.into_iter().find(|key| key.name == name).ok_or_else(|| ConnectError::other("Key not found"))?;
+    let command = keys::deploy_command(&key.public, &key.name).map_err(ConnectError::other)?;
+    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
+    let output = ssh::exec(target, known_hosts_file, &command).await?;
+    match String::from_utf8_lossy(&output).trim() {
+        "added" => Ok(true),
+        "present" => Ok(false),
+        other => Err(ConnectError::other(format!("The server did not confirm the key: {}", other.lines().next().unwrap_or("no answer")))),
+    }
+}
+
 /// `text` holds a pasted private key; otherwise the key is copied from the file at `path`.
 #[tauri::command]
 fn key_add(name: String, text: Option<String>, path: Option<String>) -> Result<keys::KeyInfo, String> {
@@ -745,6 +760,7 @@ pub fn run() {
             key_generate,
             key_add,
             key_delete,
+            key_deploy,
             bundle_export,
             bundle_import,
             ssh_config_import

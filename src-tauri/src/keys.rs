@@ -99,6 +99,26 @@ pub fn generate(dir: &Path, name: &str, passphrase: &str) -> Result<KeyInfo, Str
     add(dir, name, &text)
 }
 
+/// Shell command that authorises `public` for the account it runs as, like `ssh-copy-id`:
+/// the key is appended to `~/.ssh/authorized_keys` unless already there. It prints `added` or `present`.
+pub fn deploy_command(public: &str, name: &str) -> Result<String, String> {
+    // Only what cannot break out of the quotes: the two fields of an OpenSSH public key, and a name already made safe.
+    let safe = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "+/=-@._".contains(c));
+    let mut fields = public.split_whitespace();
+    let (Some(kind), Some(blob)) = (fields.next(), fields.next()) else {
+        return Err(String::from("The public half of this key cannot be read"));
+    };
+    let name = crate::bundle::safe_name(name);
+    if !safe(kind) || !safe(blob) || !safe(&name) {
+        return Err(String::from("The public half of this key cannot be read"));
+    }
+    let file = "~/.ssh/authorized_keys";
+    Ok(format!(
+        "umask 077; mkdir -p ~/.ssh && touch {file} && if grep -qF '{kind} {blob}' {file}; then echo present; \
+         else [ -z \"$(tail -c1 {file})\" ] || echo >> {file}; echo '{kind} {blob} {name}' >> {file} && echo added; fi"
+    ))
+}
+
 pub fn remove(dir: &Path, name: &str) -> Result<(), String> {
     std::fs::remove_file(dir.join(crate::bundle::safe_name(name))).map_err(|error| format!("Cannot delete key: {error}"))
 }
@@ -137,6 +157,16 @@ mod tests {
         remove(&dir, "pasted").unwrap();
         assert_eq!(list(&dir).unwrap().len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_deploy_command_quotes_only_what_is_safe() {
+        let command = deploy_command("ssh-ed25519 AAAAC3Nza+/= user@pc", "prod key").unwrap();
+        assert!(command.contains("grep -qF 'ssh-ed25519 AAAAC3Nza+/=' ~/.ssh/authorized_keys"));
+        assert!(command.contains("echo 'ssh-ed25519 AAAAC3Nza+/= prodkey' >> ~/.ssh/authorized_keys"));
+        assert!(deploy_command("", "k").is_err(), "an encrypted PEM key has no public half to deploy");
+        assert!(deploy_command("ssh-ed25519 AAAA'; rm -rf ~; '", "k").is_err());
+        assert!(deploy_command("ssh-ed25519 AAAA$(id)", "k").is_err());
     }
 
     // Public test keys of the ssh-key crate, written by puttygen. Same key twice; the passphrase of the second is "123".

@@ -582,6 +582,18 @@
     $$("#keys .host-edit")[1].click();
     await until("PuTTY key deleted", () => $$("#keys .host").length === 1);
 
+    // --- key authorised on a host, like ssh-copy-id: added once, recognised the second time
+    const deployKey = async () => {
+      $("#keys [role=status]")?.remove();
+      $("#keys .host-deploy").click();
+      await until("hosts offered for the key", () => $$("[role=menuitem]").some((item) => item.textContent === "Renamed test"));
+      $$("[role=menuitem]").find((item) => item.textContent === "Renamed test").click();
+      await until("deployment answered", () => $("#keys [role=status], #keys [role=alert]") !== null);
+      return $("#keys [role=status]")?.textContent;
+    };
+    await check("key authorised on the host", (await deployKey()) === "deploy is now authorised on Renamed test.");
+    await check("key already authorised: nothing added twice", (await deployKey()) === "deploy was already authorised on Renamed test.");
+
     $("#nav-hosts").click();
     editRow("Renamed test");
     fillHost({ auth: "key" });

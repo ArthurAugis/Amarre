@@ -196,10 +196,27 @@ impl server::Handler for Client {
         Ok(())
     }
 
-    /// Any command answers with a small shell history: enough for the history panel.
-    async fn exec_request(&mut self, channel: ChannelId, _command: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+    /// A command about `authorized_keys` records the key it quotes in the tree, as the real command would
+    /// (`added`, or `present` the second time). Any other one answers with a small shell history, for the history panel.
+    async fn exec_request(&mut self, channel: ChannelId, command: &[u8], session: &mut Session) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
-        session.data(channel, "cd /var/www/site\nphp artisan migrate --force\ncd /var/www/site\ntail -f storage/logs/laravel.log\n")?;
+        let command = String::from_utf8_lossy(command);
+        let answer = match command.split('\'').nth(1).filter(|_| command.contains("authorized_keys")) {
+            Some(key) => {
+                let mut tree = self.tree.lock().unwrap();
+                tree.entry(format!("{HOME}/.ssh")).or_insert(Node::Dir { mode: 0o700 });
+                let file = tree.entry(format!("{HOME}/.ssh/authorized_keys")).or_insert(Node::file("", 0o600));
+                let Node::File { data, .. } = file else { unreachable!("created as a file") };
+                if String::from_utf8_lossy(data).contains(key) {
+                    "present\n"
+                } else {
+                    data.extend_from_slice(format!("{key}\n").as_bytes());
+                    "added\n"
+                }
+            }
+            None => "cd /var/www/site\nphp artisan migrate --force\ncd /var/www/site\ntail -f storage/logs/laravel.log\n",
+        };
+        session.data(channel, answer)?;
         session.exit_status_request(channel, 0)?;
         session.eof(channel)?;
         session.close(channel)?;

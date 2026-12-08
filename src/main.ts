@@ -6,7 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 
-import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
+import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
 import { type FilesView, mountFiles } from "./files";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 import { mountTunnels } from "./tunnels";
@@ -199,6 +199,8 @@ const keyMessage = byId("key-message");
 const keyKind = byId<HTMLSelectElement>("k-kind");
 let keys: KeyInfo[] = [];
 let keysError = "";
+/** Outcome of the last deployment of a key, shown once. */
+let keysNote = "";
 
 const usersOf = (key: KeyInfo) => hosts.filter((host) => host.auth.kind === "key" && host.auth.path === key.path);
 
@@ -224,6 +226,35 @@ function keyRow(key: KeyInfo): HTMLElement {
     copy.classList.add("done");
   });
   copy.classList.add("host-files");
+  // Like ssh-copy-id: the host's current login is used to authorise the key there.
+  const deploy = el(
+    "button",
+    {
+      type: "button",
+      className: "icon host-deploy",
+      title: `Authorise ${key.name} on a host`,
+      ariaLabel: `Authorise ${key.name} on a host`,
+      onclick: (event) =>
+        contextMenu(
+          event,
+          hosts.map((host): MenuItem => [
+            host.name,
+            async () => {
+              try {
+                const added = await invoke<boolean>("key_deploy", { name: key.name, hostId: host.id });
+                keysNote = added ? `${key.name} is now authorised on ${host.name}.` : `${key.name} was already authorised on ${host.name}.`;
+              } catch (error) {
+                keysError = `${host.name}: ${describe(error as ConnectError)}`;
+              }
+              renderKeys();
+              keysError = keysNote = "";
+            },
+          ]),
+        ),
+    },
+    icon("up"),
+  );
+  deploy.disabled = key.public === "" || hosts.length === 0;
   copy.disabled = key.public === "";
   // Two clicks to delete: the first one asks for confirmation.
   const remove = iconButton(`Delete ${key.name}`, "trash", async () => {
@@ -252,6 +283,7 @@ function keyRow(key: KeyInfo): HTMLElement {
       el("strong", { textContent: key.name }),
       el("span", { className: "host-target", textContent: `${kind}, ${usage}` }),
     ),
+    deploy,
     copy,
     remove,
   );
@@ -263,6 +295,7 @@ function renderKeys(): void {
   byId("key-count").textContent = keys.length > 0 ? String(keys.length) : "";
   const nodes: HTMLElement[] = [];
   if (keysError) nodes.push(el("p", { className: "hint error", role: "alert", textContent: keysError }));
+  if (keysNote) nodes.push(el("p", { className: "hint", role: "status", textContent: keysNote }));
   if (keys.length === 0) {
     nodes.push(
       el(
