@@ -113,6 +113,27 @@
     await save();
     await until("second host listed", () => hostNames().includes("Throwaway"));
     await check("unnamed group last", $$("#hosts h2").map((n) => n.textContent).join("|") === "Tests|Ungrouped");
+    // --- order of the groups: by name, then as moved from the menu of their title
+    const groupTitles = () => $$("#hosts h2").map((n) => n.textContent).join("|");
+    editRow("Throwaway");
+    fillHost({ group: "Alpha" });
+    await save();
+    await until("groups by name", () => groupTitles() === "Alpha|Tests");
+    $$("#hosts h2")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await check("group menu: only the possible move", $$("[role=menuitem]").map((item) => item.textContent).join("|") === "Move up");
+    $$("[role=menuitem]")[0].click();
+    await check("group moved up, order stored", groupTitles() === "Tests|Alpha" && localStorage.getItem("amarre.groups") === '["Tests","Alpha"]', groupTitles());
+    localStorage.setItem("amarre.groups", "[]");
+    // The same for the hosts of one group.
+    editRow("Throwaway");
+    fillHost({ group: "Tests" });
+    await save();
+    await until("hosts by name", () => hostNames().join("|") === "Local test|Throwaway");
+    $$("#hosts .host")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await check("host menu: only the possible move", $$("[role=menuitem]").map((item) => item.textContent).join("|") === "Move left");
+    $$("[role=menuitem]")[0].click();
+    await check("host moved before the other", hostNames().join("|") === "Throwaway|Local test", hostNames().join("|"));
+    localStorage.setItem("amarre.hosts", "[]");
     editRow("Throwaway");
     await check("key pre-filled on edit", $("#f-key-path").value === "C:\\key" && !$("#delete-host").hidden);
     $("#delete-host").click();

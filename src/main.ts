@@ -136,10 +136,14 @@ function hostRow(host: Host): HTMLElement {
     el("strong", { textContent: host.name }),
     el("span", { className: "host-target", textContent: `${sftp ? "sftp" : "ssh"}, ${host.user}` }),
   );
-  if (sftp) return el("div", { className: "host" }, open);
+  const row = el("div", { className: "host" }, open);
+  const siblings = hostOrder().filter((other) => other.group === host.group);
+  row.addEventListener("contextmenu", (event) => moveMenu(event, HOST_ORDER, siblings.map((other) => other.id), host.id, t("Move left"), t("Move right")));
+  if (sftp) return row;
   const edit = iconButton(t("Edit {0}", host.name), "pencil", () => editHost(host));
   edit.classList.add("host-edit");
-  return el("div", { className: "host" }, open, edit);
+  row.append(edit);
+  return row;
 }
 
 /** SFTP page only: the local disk on both sides, to pick a server later from a pane. */
@@ -157,11 +161,57 @@ function localRow(): HTMLElement {
   );
 }
 
+// Orders chosen from the menus, in localStorage like the settings: group names, and host ids.
+const GROUP_ORDER = "amarre.groups";
+const HOST_ORDER = "amarre.hosts";
+
+function chosenOrder(store: string): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(store) ?? "[]");
+    return Array.isArray(stored) ? stored.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** In the chosen order; what was never moved comes after, by name. */
+function inOrder<T>(store: string, items: T[], key: (item: T) => string, name: (item: T) => string): T[] {
+  const chosen = chosenOrder(store);
+  const rank = (item: T) => (chosen.includes(key(item)) ? chosen.indexOf(key(item)) : chosen.length);
+  return [...items].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));
+}
+
+const groupOrder = (): string[] => inOrder(GROUP_ORDER, [...new Set(hosts.map((host) => host.group).filter(Boolean))], String, String);
+const hostOrder = (): Host[] => inOrder(HOST_ORDER, hosts, (host) => host.id, (host) => host.name);
+
+/**
+ * Menu moving `key` one place among `keys`, the list as shown. The whole list is stored after the keys of the other lists:
+ * only the order inside one list matters.
+ */
+// Limitation: one place at a time, from the menu; no drag and drop.
+function moveMenu(event: MouseEvent, store: string, keys: string[], key: string, before: string, after: string): void {
+  const at = keys.indexOf(key);
+  const move = (to: number) => () => {
+    const moved = [...keys];
+    [moved[at], moved[to]] = [moved[to], moved[at]];
+    localStorage.setItem(store, JSON.stringify([...chosenOrder(store).filter((other) => !keys.includes(other)), ...moved]));
+    renderHosts();
+  };
+  const items: [string, () => void][] = [];
+  if (at > 0) items.push([before, move(at - 1)]);
+  if (at >= 0 && at < keys.length - 1) items.push([after, move(at + 1)]);
+  if (items.length > 0) contextMenu(event, items);
+}
+
+function groupTitle(name: string, order: string[]): HTMLElement {
+  const title = el("h2", { textContent: name || t("Ungrouped") });
+  title.addEventListener("contextmenu", (event) => moveMenu(event, GROUP_ORDER, order, name, t("Move up"), t("Move down")));
+  return title;
+}
+
 function renderHosts(): void {
   const query = search.value.trim().toLowerCase();
-  const shown = hosts
-    .filter((host) => [host.name, host.address, host.user, host.group].some((text) => text.toLowerCase().includes(query)))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const shown = hostOrder().filter((host) => [host.name, host.address, host.user, host.group].some((text) => text.toLowerCase().includes(query)));
   byId("host-count").textContent = hosts.length > 0 ? String(hosts.length) : "";
 
   if (hostsError || (hosts.length > 0 && shown.length === 0)) {
@@ -184,11 +234,12 @@ function renderHosts(): void {
   const groups = new Map<string, Host[]>();
   for (const host of shown) groups.set(host.group, [...(groups.get(host.group) ?? []), host]);
   // Hosts without a group come last.
-  const names = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  const order = groupOrder();
+  const names = [...order.filter((name) => groups.has(name)), ...(groups.has("") ? [""] : [])];
   const titled = names.some((name) => name !== "");
   hostList.replaceChildren(
     ...names.flatMap((name) => [
-      el("h2", { textContent: titled ? name || t("Ungrouped") : t("Hosts") }),
+      titled ? groupTitle(name, order) : el("h2", { textContent: t("Hosts") }),
       el("div", { className: "host-grid" }, ...groups.get(name)!.map(hostRow)),
     ]),
     ...(homeMode === "sftp" ? [el("h2", { textContent: t("This computer") }), el("div", { className: "host-grid" }, localRow())] : []),
