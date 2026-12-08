@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
-import { el } from "./dom";
+import { el, flyout } from "./dom";
 
 /** The colours a theme sets. The rest of the palette is derived from them in styles.css and in `apply`. */
 const KEYS = [
@@ -148,6 +148,78 @@ function card(each: Theme): HTMLElement {
   );
 }
 
+/** `#rrggbb` to hue (0-360), saturation and value (0-1). */
+function toHsv(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const spread = max - Math.min(r, g, b);
+  const hue = spread === 0 ? 0 : max === r ? ((g - b) / spread) % 6 : max === g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+  return [(hue * 60 + 360) % 360, max === 0 ? 0 : spread / max, max];
+}
+
+function toHex(hue: number, saturation: number, value: number): string {
+  const channel = (n: number) => {
+    const k = (n + hue / 60) % 6;
+    return Math.round((value - value * saturation * Math.max(0, Math.min(k, 4 - k, 1))) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `#${channel(5)}${channel(3)}${channel(1)}`;
+}
+
+/** Panel under `swatch`: a saturation and brightness area, a hue slider and the hex code. `pick` hears every change. */
+function colourPicker(swatch: HTMLButtonElement, pick: (hex: string) => void, onClose: () => void): void {
+  let [hue, saturation, value] = toHsv(swatch.value);
+  const thumb = el("span", { className: "picker-thumb" });
+  const area = el("div", { className: "picker-area", tabIndex: 0, role: "slider", ariaLabel: "Saturation and brightness" }, thumb);
+  const slider = el("input", { type: "range", className: "picker-hue", min: "0", max: "359", ariaLabel: "Hue" });
+  const code = el("input", { className: "picker-hex", spellcheck: false, maxLength: 7, ariaLabel: "Hex colour" });
+  const show = (source?: HTMLElement) => {
+    area.style.setProperty("--hue", String(hue));
+    thumb.style.left = `${saturation * 100}%`;
+    thumb.style.top = `${(1 - value) * 100}%`;
+    area.ariaValueText = `Saturation ${Math.round(saturation * 100)} %, brightness ${Math.round(value * 100)} %`;
+    if (source !== slider) slider.value = String(Math.round(hue));
+    if (source !== code) code.value = toHex(hue, saturation, value);
+    if (source) pick(source === code ? code.value.toLowerCase() : toHex(hue, saturation, value));
+  };
+  const unit = (number: number) => Math.max(0, Math.min(1, number));
+  const point = (event: PointerEvent) => {
+    const box = area.getBoundingClientRect();
+    saturation = unit((event.clientX - box.left) / box.width);
+    value = 1 - unit((event.clientY - box.top) / box.height);
+    show(area);
+  };
+  area.addEventListener("pointerdown", (event) => {
+    point(event);
+    const stop = () => {
+      window.removeEventListener("pointermove", point);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", point);
+    window.addEventListener("pointerup", stop);
+  });
+  area.addEventListener("keydown", (event) => {
+    const step: Record<string, [number, number]> = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, 0.02], ArrowDown: [0, -0.02] };
+    if (!(event.key in step)) return;
+    event.preventDefault();
+    saturation = unit(saturation + step[event.key][0]);
+    value = unit(value + step[event.key][1]);
+    show(area);
+  });
+  slider.addEventListener("input", () => {
+    hue = Number(slider.value);
+    show(slider);
+  });
+  code.addEventListener("input", () => {
+    if (!/^#[0-9a-f]{6}$/i.test(code.value)) return;
+    [hue, saturation, value] = toHsv(code.value);
+    show(code);
+  });
+  show();
+  flyout(swatch, el("div", { className: "colour-picker" }, area, slider, code), onClose);
+}
+
 function editor(edited: Theme): HTMLElement {
   const name = el("input", { value: edited.name, maxLength: 30, ariaLabel: "Theme name" });
   name.addEventListener("change", () => {
@@ -178,14 +250,19 @@ function editor(edited: Theme): HTMLElement {
       "div",
       { className: "theme-colors" },
       ...KEYS.map(([key, label]) => {
-        const input = el("input", { type: "color", name: key, value: edited.colors[key] });
+        const swatch = el("button", { type: "button", className: "theme-swatch", name: key, value: edited.colors[key] });
+        swatch.style.background = swatch.value;
         // Applied while the picker is open; the cards are redrawn once it closes.
-        input.addEventListener("input", () => {
-          edited.colors[key] = input.value;
-          save();
-        });
-        input.addEventListener("change", render);
-        return el("label", {}, input, label);
+        swatch.onclick = () =>
+          colourPicker(
+            swatch,
+            (hex) => {
+              edited.colors[key] = swatch.value = swatch.style.background = hex;
+              save();
+            },
+            render,
+          );
+        return el("label", {}, swatch, label);
       }),
     ),
   );
