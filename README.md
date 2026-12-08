@@ -30,6 +30,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 **Interface**
 - Five built-in themes, plus custom themes with editable colours
 - Interface size from 80 % to 150 %
+- Terminal font, font size and scrollback; terminal colours follow the theme, light ones included
 - Built-in updates from GitHub releases, checked at startup (optional) or on demand
 - Custom title bar, menus, dropdowns and tooltips
 
@@ -115,7 +116,7 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 | Open tabs and groups | `%APPDATA%\amarre\session.json` |
 | Passwords and passphrases | Windows Credential Manager |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
-| Themes and interface size | WebView local storage |
+| Themes, interface size and terminal settings | WebView local storage |
 
 ## Tech stack
 

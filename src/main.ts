@@ -7,7 +7,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
 import { type FilesView, mountFiles } from "./files";
-import { customThemes, importThemes, mountSettings, onTheme, terminalTheme } from "./settings";
+import { customThemes, importThemes, mountSettings, onTheme, terminalOptions } from "./settings";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -855,16 +855,15 @@ function startFiles(pane: Pane, host: Host | null, path?: string): void {
   updateTab(pane.tab);
 }
 
+/** To refit a terminal whose font changed. */
+const fits = new WeakMap<Terminal, FitAddon>();
+
 /** `session`: absent connects; a number takes over that live session; null shows a terminal already disconnected. */
 function startTerminal(pane: Pane, host: Host, session?: number | null): void {
-  const term = new Terminal({
-    fontFamily: '"Cascadia Mono", Consolas, monospace',
-    fontSize: 14,
-    cursorBlink: true,
-    theme: terminalTheme(),
-  });
+  const term = new Terminal({ cursorBlink: true, ...terminalOptions() });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  fits.set(term, fit);
   const screen = el("div", { className: "screen" });
   pane.body.replaceChildren(screen);
   pane.el.querySelector<HTMLElement>(".leaf-history")!.hidden = false;
@@ -1502,6 +1501,13 @@ document.querySelectorAll("select").forEach(customSelect);
 customSuggest(field.group);
 // Tabs sent to this window are opened once its hosts are known.
 onTheme(() => {
-  for (const tab of tabs) for (const pane of panesOf(tab)) if (pane.term) pane.term.options.theme = terminalTheme();
+  for (const tab of tabs) {
+    for (const { term } of panesOf(tab)) {
+      if (!term) continue;
+      Object.assign(term.options, terminalOptions());
+      // A hidden terminal is refitted by its observer when it shows again.
+      if (term.element?.offsetParent) fits.get(term)?.fit();
+    }
+  }
 });
 refreshKeys().then(refreshHosts).then(restore).then(adopt);

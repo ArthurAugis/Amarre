@@ -1694,6 +1694,16 @@ input.picker-hue {
   padding: 12px 0 0;
 }
 
+.setting-label {
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+h2 + .setting-label {
+  margin-top: 0;
+}
+
 #settings .segmented {
   width: fit-content;
 }

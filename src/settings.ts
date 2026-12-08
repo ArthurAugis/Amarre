@@ -1,4 +1,4 @@
-// App settings: colour theme (built-in or made by the user), interface size and updates.
+// App settings: colour theme (built-in or made by the user), interface size, terminal and updates.
 // Kept in localStorage: every Amarre window shares it and hears the others' changes through the `storage` event.
 
 import { getVersion } from "@tauri-apps/api/app";
@@ -42,20 +42,38 @@ const BUILT_IN: Theme[] = [
   theme("paper", "Paper", "#dfe2e8", "#f6f7f9", "#ebedf1", "#d5d9e0", "#cfd3da", "#161a22", "#5a6272", "#1565c0", "#c62828"),
 ];
 const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
+// Monospace fonts shipped with Windows.
+const FONTS = ["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console", "Courier New"];
+const SIZES = [12, 13, 14, 15, 16, 18, 20];
+const SCROLLBACKS = [1000, 5000, 10000, 50000];
+
+// The 16 ANSI colours, in xterm's order: one set for dark backgrounds, one for light ones.
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"].flatMap((name) => [name, `bright${name[0].toUpperCase()}${name.slice(1)}`]);
+const ansi = (...values: string[]) => Object.fromEntries(ANSI.map((name, index) => [name, values[index]]));
+const DARK_ANSI = ansi(
+  ...["#3f4451", "#6b7385", "#e06c75", "#f0868f", "#98c379", "#a9d389", "#e5c07b", "#f0d08f"],
+  ...["#61afef", "#7fc1ff", "#c678dd", "#d68fec", "#56b6c2", "#6fd0db", "#d7dae0", "#ffffff"],
+);
+const LIGHT_ANSI = ansi(
+  ...["#1f2329", "#57606a", "#c62828", "#d84343", "#2e7d32", "#388e3c", "#9a6700", "#b07d00"],
+  ...["#1565c0", "#1e7fd6", "#8e24aa", "#a33dbd", "#00798a", "#0a8fa0", "#6b7280", "#3d4450"],
+);
 const STORE = "amarre.settings";
 
 interface Settings {
   theme: string;
   custom: Theme[];
   zoom: number;
+  terminal: { font: string; size: number; scrollback: number };
   /** Look for a newer release when the app starts. */
   updates: boolean;
 }
 
 function read(): Settings {
-  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, updates: true };
+  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, terminal: { font: FONTS[0], size: 14, scrollback: 1000 }, updates: true };
   try {
-    return { ...defaults, ...(JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Settings>) };
+    const stored = JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Settings>;
+    return { ...defaults, ...stored, terminal: { ...defaults.terminal, ...stored.terminal } };
   } catch {
     return defaults;
   }
@@ -112,16 +130,52 @@ export function importThemes(found: Theme[]): number {
   return sound.length;
 }
 
-/** Calls `run` whenever the colours change, in this window or another. */
+/** Calls `run` whenever the colours or the terminal settings change, in this window or another. */
 export function onTheme(run: () => void): void {
   listeners.push(run);
 }
 
-/** xterm colours matching the app theme. */
-// Limitation: the 16 ANSI colours stay xterm's defaults, tuned for dark backgrounds; add them to Theme if a light theme needs them.
-export function terminalTheme(): { background: string; foreground: string; cursor: string; cursorAccent: string; selectionBackground: string } {
+/** xterm options following the settings: font, scrollback, and colours matching the app theme. */
+// Limitation: the ANSI palette is picked by the background (dark or light), not editable per theme; add the 16 colours to Theme if asked.
+export function terminalOptions() {
   const { colors } = current();
-  return { background: colors.bg, foreground: colors.text, cursor: colors.text, cursorAccent: colors.bg, selectionBackground: colors.raised };
+  const { font, size, scrollback } = settings.terminal;
+  return {
+    // The name ends up in a style: only a known one passes.
+    fontFamily: `"${FONTS.includes(font) ? font : FONTS[0]}", monospace`,
+    fontSize: Number(size) || 14,
+    scrollback: Number(scrollback) || 1000,
+    // Whatever a program or a custom theme picks, text keeps a readable contrast with its background.
+    minimumContrastRatio: 4.5,
+    theme: {
+      background: colors.bg,
+      foreground: colors.text,
+      cursor: colors.text,
+      cursorAccent: colors.bg,
+      selectionBackground: colors.raised,
+      ...(luminance(colors.bg) > 0.4 ? LIGHT_ANSI : DARK_ANSI),
+    },
+  };
+}
+
+/** A row of buttons, one pressed: picks one of `values`. */
+function segmented<T>(label: string, values: readonly T[], text: (value: T) => string, selected: T, pick: (value: T) => void): HTMLElement {
+  return el(
+    "div",
+    { className: "segmented", role: "group", ariaLabel: label },
+    ...values.map((value) =>
+      el("button", {
+        type: "button",
+        textContent: text(value),
+        ariaPressed: String(value === selected),
+        onclick: () => {
+          pick(value);
+          save();
+          render();
+        },
+      }),
+    ),
+  );
 }
 
 function card(each: Theme): HTMLElement {
@@ -271,6 +325,10 @@ function editor(edited: Theme): HTMLElement {
 function render(): void {
   if (!page) return;
   const edited = settings.custom.find((each) => each.id === settings.theme);
+  const { terminal } = settings;
+  const fonts = segmented("Font", FONTS, (font) => font, terminal.font, (font) => (terminal.font = font));
+  // Each name in its own font.
+  for (const [index, button] of [...fonts.children].entries()) (button as HTMLElement).style.fontFamily = `"${FONTS[index]}", monospace`;
   page.replaceChildren(
     el("h2", { textContent: "Theme" }),
     el(
@@ -293,22 +351,14 @@ function render(): void {
     ),
     ...(edited ? [editor(edited)] : [el("p", { className: "hint", textContent: "New theme copies the theme in use, then every colour can be changed." })]),
     el("h2", { textContent: "Interface size" }),
-    el(
-      "div",
-      { className: "segmented", role: "group", ariaLabel: "Interface size" },
-      ...ZOOMS.map((zoom) =>
-        el("button", {
-          type: "button",
-          textContent: `${Math.round(zoom * 100)} %`,
-          ariaPressed: String(zoom === settings.zoom),
-          onclick: () => {
-            settings.zoom = zoom;
-            save();
-            render();
-          },
-        }),
-      ),
-    ),
+    segmented("Interface size", ZOOMS, (zoom) => `${Math.round(zoom * 100)} %`, settings.zoom, (zoom) => (settings.zoom = zoom)),
+    el("h2", { textContent: "Terminal" }),
+    el("p", { className: "setting-label", textContent: "Font" }),
+    fonts,
+    el("p", { className: "setting-label", textContent: "Font size" }),
+    segmented("Font size", SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
+    el("p", { className: "setting-label", textContent: "Scrollback" }),
+    segmented("Scrollback", SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
     ...updates(),
   );
 }

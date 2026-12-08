@@ -868,6 +868,30 @@
     await check("Keychain from a session: home page on the keys", !$("#empty").hidden && !$("#keys").hidden && $("#nav-keys").hasAttribute("aria-current") && !$("#sidebar").classList.contains("away") && $$(".tab").length === 1);
     $(".tab-select").click();
     await check("back to the session: still connected", $("#empty").hidden && state(0) === "connected");
+
+    // --- terminal settings: font, size, scrollback and an ANSI palette that follows the theme, applied to open terminals
+    const rows = () => getComputedStyle($(".xterm-rows"));
+    const palette = () => [...leaves()[0].querySelectorAll("style")].map((node) => node.textContent).join();
+    await check("terminal: default size, palette for dark backgrounds", rows().fontSize === "14px" && palette().includes("#e06c75"), rows().fontSize);
+    $("#nav-settings").click();
+    for (const label of ["Consolas", "16 px", "5,000 lines"]) sizeButton(label).click();
+    themeCard("Paper").click();
+    const termSet = JSON.parse(localStorage.getItem("amarre.settings")).terminal;
+    await check("terminal settings saved", termSet.font === "Consolas" && termSet.size === 16 && termSet.scrollback === 5000 && sizeButton("16 px").ariaPressed === "true", JSON.stringify(termSet));
+    $(".tab-select").click();
+    await sleep(300);
+    await check(
+      "open terminal: new font and size, palette for light backgrounds",
+      rows().fontSize === "16px" && rows().fontFamily.startsWith("Consolas") && palette().includes("#c62828") && !palette().includes("#e06c75") && state(0) === "connected",
+      `${rows().fontSize} ${rows().fontFamily}`,
+    );
+    $("#nav-settings").click();
+    for (const label of ["Cascadia Mono", "14 px", "1,000 lines"]) sizeButton(label).click();
+    themeCard("Midnight").click();
+    $(".tab-select").click();
+    await sleep(300);
+    await check("terminal settings back to the defaults", rows().fontSize === "14px" && palette().includes("#e06c75"), rows().fontSize);
+
     $("#sftp-tab").click();
     await check("SFTP page: sidebar still there", sideWidth() > 100 && $("#empty").dataset.mode === "sftp");
     $("#nav-hosts").click();
