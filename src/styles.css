@@ -741,10 +741,41 @@ button.nav-item:hover {
 }
 
 .screen {
+  position: relative;
   flex: 1;
   min-width: 0;
   margin: 8px 0 0 10px;
   overflow: hidden;
+}
+
+.term-search {
+  position: absolute;
+  top: 0;
+  right: 14px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 28px);
+  padding: 6px;
+  background: var(--raised);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+
+.term-search input {
+  flex: 1 1 180px;
+  min-width: 60px;
+  height: 28px;
+}
+
+.term-search-count {
+  flex: none;
+  min-width: 64px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 .picker {

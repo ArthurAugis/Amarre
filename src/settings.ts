@@ -158,6 +158,9 @@ export function terminalOptions() {
   };
 }
 
+/** Colours of the matches of a terminal search: all of them, then the current one. */
+export const matchColours = (): [string, string] => [current().colors.line, current().colors.accent];
+
 /** A row of buttons, one pressed: picks one of `values`. */
 function segmented<T>(label: string, values: readonly T[], text: (value: T) => string, selected: T, pick: (value: T) => void): HTMLElement {
   return el(

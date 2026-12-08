@@ -3,11 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
 import { type FilesView, mountFiles } from "./files";
-import { customThemes, importThemes, mountSettings, onTheme, terminalOptions } from "./settings";
+import { customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -48,6 +49,8 @@ interface Pane {
   files: FilesView | null;
   history: HTMLElement | null;
   observer: ResizeObserver | null;
+  /** Opens the search bar of the terminal, when there is one. */
+  find: (() => void) | null;
   sessionId: number | null;
   connecting: boolean;
 }
@@ -734,10 +737,13 @@ function focusPane(pane: Pane): void {
 function createPane(tab: Tab): Pane {
   const title = el("span", { className: "leaf-title" });
   const body = el("div", { className: "leaf-body" });
-  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, sessionId: null, connecting: false };
+  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, sessionId: null, connecting: false };
   const historyButton = iconButton("Command history", "history", () => toggleHistory(pane));
   historyButton.classList.add("leaf-history");
   historyButton.hidden = true;
+  const findButton = iconButton("Find in terminal (Ctrl+Shift+F)", "search", () => pane.find?.());
+  findButton.classList.add("leaf-find");
+  findButton.hidden = true;
   pane.el = el(
     "section",
     { className: "leaf" },
@@ -745,6 +751,7 @@ function createPane(tab: Tab): Pane {
       "header",
       {},
       title,
+      findButton,
       historyButton,
       iconButton("Split right", "right", () => splitPane(pane, "row")),
       iconButton("Split down", "down", () => splitPane(pane, "column")),
@@ -860,13 +867,18 @@ const fits = new WeakMap<Terminal, FitAddon>();
 
 /** `session`: absent connects; a number takes over that live session; null shows a terminal already disconnected. */
 function startTerminal(pane: Pane, host: Host, session?: number | null): void {
-  const term = new Terminal({ cursorBlink: true, ...terminalOptions() });
+  // allowProposedApi: the search addon marks its matches with decorations.
+  const term = new Terminal({ cursorBlink: true, allowProposedApi: true, ...terminalOptions() });
   const fit = new FitAddon();
+  const search = new SearchAddon();
   term.loadAddon(fit);
+  term.loadAddon(search);
   fits.set(term, fit);
   const screen = el("div", { className: "screen" });
   pane.body.replaceChildren(screen);
   pane.el.querySelector<HTMLElement>(".leaf-history")!.hidden = false;
+  pane.el.querySelector<HTMLElement>(".leaf-find")!.hidden = false;
+  pane.find = () => openSearch(term, search, screen);
   term.open(screen);
   if (screen.offsetParent !== null) fit.fit();
 
@@ -889,6 +901,11 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown" || !event.ctrlKey) return true;
     const key = event.key.toLowerCase();
+    if (key === "f" && event.shiftKey) {
+      event.preventDefault();
+      pane.find?.();
+      return false;
+    }
     // Ctrl+C copies when there is a selection, otherwise it goes to the server (interrupt).
     if (key === "c" && term.hasSelection()) {
       navigator.clipboard.writeText(term.getSelection());
@@ -907,6 +924,46 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
     setState(pane, "closed");
     note(pane, "Disconnected");
   }
+}
+
+/** Search bar over the top right corner of a terminal. Enter and Shift+Enter walk the matches, Escape closes. */
+function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): void {
+  const open = screen.querySelector<HTMLInputElement>(".term-search input");
+  if (open) return open.select();
+  const input = el("input", { placeholder: "Find", ariaLabel: "Find in terminal", spellcheck: false });
+  const count = el("span", { className: "term-search-count", role: "status" });
+  const options = () => {
+    const [match, active] = matchColours();
+    return { decorations: { matchBackground: match, matchOverviewRuler: match, activeMatchBackground: active, activeMatchColorOverviewRuler: active } };
+  };
+  const find = (back: boolean) => (back ? search.findPrevious(input.value, options()) : search.findNext(input.value, options()));
+  const results = search.onDidChangeResults(({ resultIndex, resultCount }) => {
+    count.textContent = input.value === "" ? "" : resultCount === 0 ? "No results" : `${resultIndex + 1} of ${resultCount}`;
+  });
+  const close = () => {
+    results.dispose();
+    search.clearDecorations();
+    bar.remove();
+    term.focus();
+  };
+  input.addEventListener("input", () => search.findNext(input.value, { ...options(), incremental: true }));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") find(event.shiftKey);
+    else if (event.key === "Escape") close();
+    else return;
+    event.preventDefault();
+  });
+  const bar = el(
+    "div",
+    { className: "term-search", role: "search" },
+    input,
+    count,
+    iconButton("Previous match (Shift+Enter)", "previous", () => find(true)),
+    iconButton("Next match (Enter)", "chevron", () => find(false)),
+    iconButton("Close search (Escape)", "close", close),
+  );
+  screen.append(bar);
+  input.focus();
 }
 
 function disposePane(pane: Pane): void {

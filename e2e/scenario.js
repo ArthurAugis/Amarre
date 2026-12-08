@@ -869,6 +869,28 @@
     $(".tab-select").click();
     await check("back to the session: still connected", $("#empty").hidden && state(0) === "connected");
 
+    // --- search in the terminal: Ctrl+Shift+F or the pane button, matches counted and walked
+    await check("search: button on a terminal pane, bar closed", !leaves()[0].querySelector(".leaf-find").hidden && $(".term-search") === null);
+    leaves()[0].querySelector(".xterm-helper-textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", keyCode: 70, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await until("search: bar opened by Ctrl+Shift+F", () => document.activeElement === $(".term-search input"));
+    const findBox = $(".term-search input");
+    const found = () => $(".term-search-count").textContent;
+    const seek = async (word) => {
+      findBox.value = word;
+      findBox.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(400);
+    };
+    await seek("Amarre");
+    const total = Number(found().split(" of ")[1]);
+    await check("search: matches counted", total >= 1 && found().endsWith(` of ${total}`) && leaves()[0].querySelector(".xterm-decoration-container").childElementCount >= 1, found());
+    await seek("zzzz-nothing");
+    await check("search: no result said", found() === "No results", found());
+    findBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await check("search: Escape closes and returns to the terminal", $(".term-search") === null && document.activeElement.classList.contains("xterm-helper-textarea") && state(0) === "connected");
+    press(leaves()[0], "Find in terminal (Ctrl+Shift+F)");
+    await check("search: bar opened by the pane button", document.activeElement === $(".term-search input"));
+    press(leaves()[0], "Close search (Escape)");
+
     // --- terminal settings: font, size, scrollback and an ANSI palette that follows the theme, applied to open terminals
     const rows = () => getComputedStyle($(".xterm-rows"));
     const palette = () => [...leaves()[0].querySelectorAll("style")].map((node) => node.textContent).join();

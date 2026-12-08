@@ -34,6 +34,8 @@ const LINE = {
   max: "M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3",
   close: "M4 4l8 8 M12 4l-8 8",
   chevron: "M4 6l4 4 4-4",
+  previous: "M4 10l4-4 4 4",
+  search: "M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z M10.3 10.3l3.2 3.2",
   history: "M8 4.5V8l2.5 1.5 M2.6 8a5.4 5.4 0 1 0 1.6-3.8 M2.6 2.8v2.6h2.6",
   copy: "M6 6h7v7H6z M3 10V3h7",
   trash: "M3.5 4.5h9 M6.5 4.5V3h3v1.5 M4.5 4.5l.5 8.5h6l.5-8.5",

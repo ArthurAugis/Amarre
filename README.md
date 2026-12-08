@@ -11,6 +11,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 **Terminal**
 - SSH sessions in tabs, with horizontal and vertical splits and preset layouts
 - Tab groups with names and colours, drag to reorder, collapse, and move tabs or whole groups to another window without dropping the session
+- Search in the terminal output (Ctrl+Shift+F)
 - Remote command history panel: click a command to place it on the prompt, ready to run
 - Open tabs, groups, splits and folders are restored at the next launch
 
