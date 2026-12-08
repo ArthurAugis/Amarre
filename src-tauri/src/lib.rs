@@ -377,6 +377,12 @@ async fn fs_rename(fs: FsRef, from: String, to: String, files: State<'_, Files>)
     files.get(&fs)?.rename(&from, &to).await
 }
 
+/// `(bytes, files)` under a folder.
+#[tauri::command]
+async fn fs_size(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(u64, u64), String> {
+    files.get(&fs)?.size(&path).await
+}
+
 #[tauri::command]
 async fn fs_delete(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
     files.get(&fs)?.remove(&path).await
@@ -580,6 +586,7 @@ pub fn run() {
             fs_mkfile,
             fs_rename,
             fs_delete,
+            fs_size,
             fs_chmod,
             transfer_start,
             transfer_cancel,

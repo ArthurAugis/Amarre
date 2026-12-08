@@ -279,6 +279,10 @@
     const [local, remote] = leaves();
     await until("SFTP connected", () => remote.dataset.state === "connected" && names(remote) !== "");
     await check("SFTP opened on the user's folder", path(remote).value === "/home/test" && names(remote) === "site", `${path(remote).value} : ${names(remote)}`);
+    row(remote, "site").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+    $$("[role=menuitem]").find((item) => item.textContent === "Calculate size").click();
+    await until("folder size computed", () => row(remote, "site").children[1].textContent !== "folder");
+    await check("folder size: files added up, links left out", row(remote, "site").children[1].textContent === "18 B" && remote.querySelector(".files-message").textContent === "site: 3 files, 18 B", remote.querySelector(".files-message").textContent);
     await until("local pane ready", () => local.dataset.state === "connected" && path(local).value !== "");
     const home = path(local).value;
     await check("local pane on the user folder (sandboxed)", home.endsWith("amarre-e2e\\home") && names(local) === ".ssh", `${home} : ${names(local)}`);
@@ -306,6 +310,13 @@
     enter(remote, "site");
     await until("remote folder site", () => names(remote).includes(".env"));
     await check("permissions as letters and octal", row(remote, "storage").lastElementChild.textContent === "drwxrwxr-x 775", row(remote, "storage").lastElementChild.textContent);
+    const head = (label) => [...remote.querySelectorAll("th")].find((node) => node.textContent === label);
+    await check("sorted by name at first, folders ahead", names(remote) === "public,storage,.env,shared" && head("Name").ariaSort === "ascending" && head("Size").ariaSort === "none", names(remote));
+    head("Name").querySelector("button").click();
+    await check("header clicked again: reverse order, folders still ahead", names(remote) === "storage,public,shared,.env" && head("Name").ariaSort === "descending", names(remote));
+    head("Size").querySelector("button").click();
+    await check("sorted by size", names(remote) === "public,storage,shared,.env" && head("Size").ariaSort === "ascending" && head("Name").ariaSort === "none", names(remote));
+    head("Name").querySelector("button").click();
     await check("remote permissions before upload", rights(remote, ".env") === "600" && rights(remote, "storage") === "775", `${rights(remote, ".env")} ${rights(remote, "storage")}`);
     go(local, `${home}\\site`);
     await until("back to the local folder site", () => names(local).includes(".env"));
@@ -804,7 +815,7 @@
     answer(pane, "box");
     await until("folder created from the menu", () => row(pane, "box")?.dataset.kind === "dir");
     row(pane, "box").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
-    await check("right click on a folder: it is selected, full menu", row(pane, "box").ariaSelected === "true" && items() === "Open|Rename|Permissions|Delete|New file|New folder|Refresh", items());
+    await check("right click on a folder: it is selected, full menu", row(pane, "box").ariaSelected === "true" && items() === "Open|Rename|Calculate size|Permissions|Delete|New file|New folder|Refresh", items());
     $$("[role=menuitem]")[1].click();
     answer(pane, "crate");
     await until("renamed from the menu", () => row(pane, "crate") && !row(pane, "box"));

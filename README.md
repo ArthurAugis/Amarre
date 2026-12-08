@@ -23,7 +23,8 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Recursive transfers between panes with progress, cancel, a report, and retry of failures
 - Conflict policy (overwrite, keep, overwrite if older) and symlink policy (recreate, copy contents, skip)
 - Drag and drop files and folders from Windows Explorer onto a remote pane
-- Right-click menu: new file, new folder, rename, permissions, delete
+- Right-click menu: new file, new folder, rename, permissions, delete, folder size
+- Sort by name, size, date or permissions
 
 **Hosts and keys**
 - Hosts as cards, with groups, colours and search

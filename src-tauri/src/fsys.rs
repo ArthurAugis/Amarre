@@ -298,6 +298,23 @@ impl Fs {
         }
     }
 
+    /// Total size in bytes and number of the files under the folder `path`. Links are neither followed nor counted.
+    // Limitation: one listing per folder, without a way to cancel; a huge remote tree takes as long as it takes.
+    pub async fn size(&self, path: &str) -> Result<(u64, u64), String> {
+        let mut total = (0, 0);
+        for entry in self.list(path).await? {
+            match entry.meta.kind {
+                Kind::File => total = (total.0 + entry.meta.size, total.1 + 1),
+                Kind::Dir => {
+                    let inner = Box::pin(self.size(&self.join(path, &entry.name))).await?;
+                    total = (total.0 + inner.0, total.1 + inner.1);
+                }
+                Kind::Symlink => {}
+            }
+        }
+        Ok(total)
+    }
+
     /// Recursive and permanent deletion (locally too: no Recycle Bin). A link is removed without its target being visited.
     pub async fn remove(&self, path: &str) -> Result<(), String> {
         let Some(meta) = self.lstat(path).await? else {
@@ -334,8 +351,10 @@ mod tests {
         std::fs::write(dir.join("kept/data.txt"), "x").unwrap();
         junction::create(dir.join("kept"), dir.join("gone/link")).unwrap();
 
+        // Measured before it goes: the two files of the tree, not what the link leads to.
+        std::fs::write(dir.join("gone/top.txt"), "four").unwrap();
+        assert_eq!(Fs::Local.size(&dir.join("gone").to_string_lossy()).await.unwrap(), (5, 2));
         Fs::Local.remove(&dir.join("gone").to_string_lossy()).await.unwrap();
-
         assert!(!dir.join("gone").exists());
         assert!(dir.join("kept/data.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();

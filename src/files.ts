@@ -100,6 +100,14 @@ function size(bytes: number): string {
 const date = (seconds: number | null) =>
   seconds === null ? "" : new Date(seconds * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 
+type SortKey = "name" | "size" | "modified" | "mode";
+const COLUMNS: [string, SortKey][] = [
+  ["Name", "name"],
+  ["Size", "size"],
+  ["Modified", "modified"],
+  ["Permissions", "mode"],
+];
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView {
@@ -110,6 +118,36 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   let retry: { to: View; source: FsRef; pairs: [string, string][] } | null = null;
   let job: number | null = null;
   const selected = new Set<string>();
+  /** Folder sizes computed on request, by name, for the folder shown. */
+  const sizes = new Map<string, number>();
+  let sort: { key: SortKey; down: boolean } = { key: "name", down: false };
+  const heads = COLUMNS.map(([label, key]) =>
+    el(
+      "th",
+      {},
+      el("button", {
+        type: "button",
+        textContent: label,
+        onclick: () => {
+          sort = { key, down: sort.key === key && !sort.down };
+          order();
+          renderRows();
+        },
+      }),
+    ),
+  );
+
+  /** Folders first, then by the chosen column; the name settles ties. */
+  function order(): void {
+    const value = (entry: Entry) =>
+      sort.key === "size" ? (sizes.get(entry.name) ?? (entry.kind === "file" ? entry.size : -1)) : sort.key === "modified" ? (entry.modified ?? 0) : (entry.mode ?? 0);
+    entries.sort(
+      (a, b) =>
+        Number(b.kind === "dir") - Number(a.kind === "dir") || (sort.down ? -1 : 1) * ((sort.key === "name" ? 0 : value(a) - value(b)) || a.name.localeCompare(b.name)),
+    );
+    anchor = 0;
+    heads.forEach((head, index) => (head.ariaSort = COLUMNS[index][1] !== sort.key ? "none" : sort.down ? "descending" : "ascending"));
+  }
 
   const pathInput = el("input", { className: "files-path", ariaLabel: "Path", spellcheck: false });
   const message = el("p", { className: "files-message", role: "status" });
@@ -120,7 +158,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     el(
       "table",
       {},
-      el("thead", {}, el("tr", {}, ...["Name", "Size", "Modified", "Permissions"].map((textContent) => el("th", { textContent })))),
+      el("thead", {}, el("tr", {}, ...heads)),
       rows,
     ),
   );
@@ -222,7 +260,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
           "tr",
           { ariaSelected: String(selected.has(entry.name)) },
           el("td", { className: "files-name" }, icon(entry.kind === "dir" ? "folder" : entry.kind === "symlink" ? "link" : "file"), entry.name),
-          el("td", { textContent: entry.kind === "file" ? size(entry.size) : entry.kind === "dir" ? "folder" : "link" }),
+          el("td", { textContent: entry.kind === "file" ? size(entry.size) : sizes.has(entry.name) ? size(sizes.get(entry.name)!) : entry.kind === "dir" ? "folder" : "link" }),
           el("td", { textContent: date(entry.modified) }),
           el("td", { className: "files-mode" }, ...(entry.mode === null ? [] : [el("span", { textContent: symbolic(entry.mode, entry.kind) }), ` ${entry.mode.toString(8).padStart(3, "0")}`])),
         );
@@ -260,7 +298,9 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (view.fs === null) return;
     try {
       const listed = await invoke<Entry[]>("fs_list", { fs: view.fs, dir: path });
-      entries = listed.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
+      entries = listed;
+      sizes.clear();
+      order();
       view.path = path;
       selected.clear();
       message.textContent = entries.length === 0 ? "Empty folder" : "";
@@ -331,6 +371,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const items: MenuItem[] = [];
     if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
     if (count === 1) items.push(["Rename", rename, { stays: true }]);
+    if (entry?.kind === "dir" && count === 1) items.push(["Calculate size", () => measure(entry.name)]);
     if (count > 0) {
       if (!local) items.push(["Permissions", chmod, { stays: true }]);
       items.push([
@@ -345,6 +386,22 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     items.push(["New file", makeFile, { stays: true }], ["New folder", makeDir, { stays: true }], ["Refresh", () => load(view.path)]);
     contextMenu(event, items);
   });
+
+  /** Adds up a folder: the total replaces "folder" in its row until the list is loaded again. */
+  async function measure(name: string): Promise<void> {
+    const from = view.path;
+    message.textContent = `Calculating the size of ${name}`;
+    try {
+      const [bytes, files] = await invoke<[number, number]>("fs_size", { fs: view.fs, path: view.join(name) });
+      if (view.path !== from) return;
+      sizes.set(name, bytes);
+      message.textContent = `${name}: ${plural(files, "file", "files")}, ${size(bytes)}`;
+      order();
+      renderRows();
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  }
 
   async function rename(anchor: HTMLElement): Promise<void> {
     if (selected.size !== 1) return void (message.textContent = "Select a single item to rename");
