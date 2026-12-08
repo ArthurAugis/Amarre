@@ -7,7 +7,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
 import { type FilesView, mountFiles } from "./files";
-import { mountSettings, onTheme, terminalTheme } from "./settings";
+import { customThemes, importThemes, mountSettings, onTheme, terminalTheme } from "./settings";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -505,12 +505,14 @@ byId("export-form").addEventListener("submit", async (event) => {
   if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, "The two passphrases differ");
   say(exportMessage, "Exporting", true);
   try {
-    const result = await invoke<{ hosts: number; secrets: number; keys: number; missing: string[] }>("bundle_export", {
+    const result = await invoke<{ hosts: number; secrets: number; keys: number; themes: number; missing: string[] }>("bundle_export", {
       path: exportPath.value.trim(),
       passphrase: full ? passphrase : null,
+      themes: customThemes(),
     });
     const content = full ? `, ${plural(result.secrets, "secret", "secrets")}, ${plural(result.keys, "key", "keys")}` : ", no secrets";
-    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
+    const themes = result.themes > 0 ? `, ${plural(result.themes, "theme", "themes")}` : "";
+    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}${themes}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
   } catch (error) {
     say(exportMessage, String(error));
   }
@@ -557,7 +559,7 @@ byId("import-form").addEventListener("submit", async (event) => {
     return;
   }
   try {
-    const result = await invoke<{ added: number; updated: number; secrets: number; keys: number }>("bundle_import", {
+    const result = await invoke<{ added: number; updated: number; secrets: number; keys: number; themes: Parameters<typeof importThemes>[0] }>("bundle_import", {
       path: importPath.value.trim(),
       passphrase: importPassphrase.value || null,
     });
@@ -567,6 +569,8 @@ byId("import-form").addEventListener("submit", async (event) => {
       plural(result.secrets, "secret", "secrets"),
       plural(result.keys, "key", "keys"),
     ];
+    const themes = importThemes(result.themes);
+    if (themes > 0) parts.push(plural(themes, "theme", "themes"));
     say(importMessage, `Imported: ${parts.join(", ")}.`, true);
     await refreshKeys();
     await refreshHosts();

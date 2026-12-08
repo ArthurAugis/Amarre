@@ -1,8 +1,8 @@
 //! Export and import of hosts in a file, the only way to move them from one machine to another.
 //!
 //! Two forms:
-//! - plain JSON: hosts only, never a secret or a key;
-//! - passphrase-encrypted file (age format): hosts, passwords, passphrases and private keys.
+//! - plain JSON: hosts and custom themes, never a secret or a key;
+//! - passphrase-encrypted file (age format): the same, plus passwords, passphrases and private keys.
 //!
 //! Import merges: nothing already saved is removed.
 
@@ -24,6 +24,27 @@ struct KeyFile {
     content: String,
 }
 
+/// A colour theme made in the settings page. The interface owns its meaning; this side only carries it
+/// and refuses, on import, anything that is not a plain `#rrggbb` colour.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Theme {
+    id: String,
+    name: String,
+    colors: BTreeMap<String, String>,
+}
+
+impl Theme {
+    fn validate(&self) -> Result<(), String> {
+        let short = |text: &str| !text.is_empty() && text.chars().count() <= 64;
+        let hex = |color: &String| color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+        if short(&self.id) && short(&self.name) && self.colors.len() <= 32 && self.colors.iter().all(|(key, color)| short(key) && hex(color)) {
+            Ok(())
+        } else {
+            Err(format!("Invalid theme: {}", self.name.chars().take(64).collect::<String>()))
+        }
+    }
+}
+
 /// `secrets` and `keys` are indexed by host identifier; empty in a plain export.
 #[derive(Serialize, Deserialize)]
 struct Bundle {
@@ -33,6 +54,8 @@ struct Bundle {
     secrets: BTreeMap<String, String>,
     #[serde(default)]
     keys: BTreeMap<String, KeyFile>,
+    #[serde(default)]
+    themes: Vec<Theme>,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,6 +63,7 @@ pub struct Exported {
     pub hosts: usize,
     pub secrets: usize,
     pub keys: usize,
+    pub themes: usize,
     /// Keys that could not be included, with the reason.
     pub missing: Vec<String>,
 }
@@ -50,6 +74,8 @@ pub struct Imported {
     pub updated: usize,
     pub secrets: usize,
     pub keys: usize,
+    /// Handed back to the interface, which stores them.
+    pub themes: Vec<Theme>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -73,10 +99,10 @@ fn expand_home(path: &str) -> std::path::PathBuf {
     }
 }
 
-/// Without a passphrase: plain JSON, hosts only. With one: everything, encrypted.
-pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>) -> Result<Exported, String> {
+/// Without a passphrase: plain JSON, hosts and themes only. With one: everything, encrypted.
+pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>, themes: Vec<Theme>) -> Result<Exported, String> {
     let hosts = hosts::load(hosts_file)?;
-    let mut bundle = Bundle { amarre: FORMAT, hosts, secrets: BTreeMap::new(), keys: BTreeMap::new() };
+    let mut bundle = Bundle { amarre: FORMAT, hosts, secrets: BTreeMap::new(), keys: BTreeMap::new(), themes };
     let mut missing = Vec::new();
 
     let bytes = match passphrase {
@@ -106,7 +132,7 @@ pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>) -
         }
     };
     std::fs::write(destination, bytes).map_err(|error| format!("Cannot write export: {error}"))?;
-    Ok(Exported { hosts: bundle.hosts.len(), secrets: bundle.secrets.len(), keys: bundle.keys.len(), missing })
+    Ok(Exported { hosts: bundle.hosts.len(), secrets: bundle.secrets.len(), keys: bundle.keys.len(), themes: bundle.themes.len(), missing })
 }
 
 /// The imported file comes from outside: its names must never be used as paths as they are.
@@ -138,6 +164,9 @@ pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Opt
     for host in &bundle.hosts {
         host.validate().map_err(|error| ImportError::other(format!("{}: {error}", host.name)))?;
     }
+    for theme in &bundle.themes {
+        theme.validate().map_err(ImportError::other)?;
+    }
 
     let mut keys = 0;
     for host in &mut bundle.hosts {
@@ -160,7 +189,7 @@ pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Opt
         }
     }
     let added = merged.iter().filter(|(_, _, added)| *added).count();
-    Ok(Imported { added, updated: merged.len() - added, secrets, keys })
+    Ok(Imported { added, updated: merged.len() - added, secrets, keys, themes: bundle.themes })
 }
 
 #[cfg(test)]
@@ -203,8 +232,8 @@ mod tests {
         hosts::set_secret("b-key", "passphrase de clé").unwrap();
 
         let file = dir.join("export.amarre");
-        assert!(export(&here, &file, Some("court")).is_err());
-        let exported = export(&here, &file, Some("une passphrase longue")).unwrap();
+        assert!(export(&here, &file, Some("court"), Vec::new()).is_err());
+        let exported = export(&here, &file, Some("une passphrase longue"), Vec::new()).unwrap();
         assert_eq!((exported.hosts, exported.secrets, exported.keys, exported.missing.len()), (3, 2, 1, 1), "{exported:?}");
 
         // Nothing readable in the file.
@@ -225,7 +254,7 @@ mod tests {
         assert_eq!(hosts::load(&there).unwrap().len(), 1);
 
         let imported = import(&there, &keys_dir, &file, Some("une passphrase longue")).unwrap();
-        assert_eq!(imported, Imported { added: 3, updated: 0, secrets: 2, keys: 1 });
+        assert_eq!(imported, Imported { added: 3, updated: 0, secrets: 2, keys: 1, themes: Vec::new() });
         assert_eq!(hosts::load(&there).unwrap().len(), 4);
         assert_eq!(hosts::secret("b-pass").unwrap().as_deref(), Some("mot de passe"));
         assert_eq!(hosts::secret("b-key").unwrap().as_deref(), Some("passphrase de clé"));
@@ -248,7 +277,13 @@ mod tests {
         hosts::set_secret("p-a", "tres-secret").unwrap();
 
         let file = dir.join("hosts-export.json");
-        let exported = export(&here, &file, None).unwrap();
+        let theme = Theme {
+            id: String::from("custom-1"),
+            name: String::from("Mine"),
+            colors: BTreeMap::from([(String::from("bg"), String::from("#102030"))]),
+        };
+        let exported = export(&here, &file, None, vec![theme.clone()]).unwrap();
+        assert_eq!(exported.themes, 1);
         assert_eq!((exported.hosts, exported.secrets, exported.keys), (1, 0, 0));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("prod.example") && !text.contains("tres-secret"));
@@ -259,7 +294,7 @@ mod tests {
         hosts::upsert(&there, host("p-c", "Sans rapport", "autre.example", HostAuth::Password)).unwrap();
         hosts::set_secret("p-b", "secret local").unwrap();
         let imported = import(&there, &dir.join("keys"), &file, None).unwrap();
-        assert_eq!(imported, Imported { added: 0, updated: 1, secrets: 0, keys: 0 });
+        assert_eq!(imported, Imported { added: 0, updated: 1, secrets: 0, keys: 0, themes: vec![theme] });
         let names: Vec<String> = hosts::load(&there).unwrap().into_iter().map(|host| format!("{}={}", host.id, host.name)).collect();
         assert_eq!(names, ["p-b=Prod", "p-c=Sans rapport"]);
         assert_eq!(hosts::secret("p-b").unwrap().as_deref(), Some("secret local"));
@@ -279,6 +314,9 @@ mod tests {
         assert!(matches!(import(&there, &keys_dir, &write(r#"{"amarre":99,"hosts":[]}"#), None), Err(ImportError::Other { .. })));
         let invalid = r#"{"amarre":1,"hosts":[{"id":"x","name":"","address":"a","port":22,"user":"u","auth":{"kind":"password"}}]}"#;
         assert!(matches!(import(&there, &keys_dir, &write(invalid), None), Err(ImportError::Other { .. })));
+        // A theme colour ends up in a style sheet: only `#rrggbb` passes.
+        let styled = r##"{"amarre":1,"hosts":[],"themes":[{"id":"x","name":"x","colors":{"bg":"red;background:url(//example.invalid)"}}]}"##;
+        assert!(matches!(import(&there, &keys_dir, &write(styled), None), Err(ImportError::Other { .. })));
         assert!(!there.exists());
 
         // A malicious identifier or key name never escapes the keys folder.

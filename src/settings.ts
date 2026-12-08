@@ -95,6 +95,23 @@ function save(): void {
   apply();
 }
 
+/** The themes made by the user, for the export file. */
+export const customThemes = (): Theme[] => settings.custom;
+
+/**
+ * Adds the themes of an imported file; one already known by its identifier is replaced. Returns how many were kept.
+ * The file comes from outside: a theme without every colour, or with anything but `#rrggbb`, is left out.
+ */
+export function importThemes(found: Theme[]): number {
+  const sound = found.filter((each) => !BUILT_IN.some((built) => built.id === each.id) && KEYS.every(([key]) => /^#[0-9a-f]{6}$/i.test(each.colors?.[key] ?? "")));
+  if (sound.length === 0) return 0;
+  settings = read();
+  settings.custom = [...settings.custom.filter((each) => !sound.some((other) => other.id === each.id)), ...sound.map(({ id, name, colors }) => ({ id, name, colors }))];
+  save();
+  render();
+  return sound.length;
+}
+
 /** Calls `run` whenever the colours change, in this window or another. */
 export function onTheme(run: () => void): void {
   listeners.push(run);

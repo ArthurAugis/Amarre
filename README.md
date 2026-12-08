@@ -25,7 +25,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Hosts as cards, with groups, colours and search
 - Keychain: generate Ed25519 keys, paste or import existing private keys, assign them to hosts
 - Import from `~/.ssh/config`
-- Encrypted export and import of hosts, keys and passwords in a single file
+- Encrypted export and import of hosts, keys, passwords and custom themes in a single file
 
 **Interface**
 - Five built-in themes, plus custom themes with editable colours
@@ -141,7 +141,6 @@ docs/screenshots/ Images of this README
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import.
 - Only the main window's tabs are restored at launch.
 - Deleting in the local file pane is permanent: files do not go to the Recycle Bin.
-- Custom themes are not part of the export file.
 
 ## Contributing
 

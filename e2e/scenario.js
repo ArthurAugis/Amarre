@@ -801,6 +801,14 @@
     themeName.value = "Abysse";
     themeName.dispatchEvent(new Event("change", { bubbles: true }));
     await check("theme renamed and saved", themeCard("Abysse") !== undefined && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030");
+    $("#export-hosts").click();
+    set("x-kind", "plain");
+    $("#x-kind").dispatchEvent(new Event("change"));
+    set("x-path", `${home}\\themes.json`);
+    run(exportDialog);
+    await until("export with a custom theme", () => said(exportDialog).startsWith("Exported"));
+    await check("export: custom theme included", said(exportDialog) === "Exported: 1 host, no secrets, 1 theme.", said(exportDialog));
+    exportDialog.querySelector("button[value=cancel]").click();
     const ratio = devicePixelRatio;
     const sizeButton = (label) => $$("#settings .segmented button").find((node) => node.textContent === label);
     sizeButton("125 %").click();
@@ -811,6 +819,20 @@
     await check("interface size: back to 100 %", Math.abs(devicePixelRatio / ratio - 1) < 0.02, String(devicePixelRatio / ratio));
     button($(".theme-editor"), "Delete theme").click();
     await check("custom theme deleted: back to the default theme", cssVar("--bg") === "#1d2033" && !$(".theme-editor") && !themeCard("Abysse") && JSON.parse(localStorage.getItem("amarre.settings")).custom.length === 0);
+    $("#import-hosts").click();
+    set("i-kind", "amarre");
+    $("#i-kind").dispatchEvent(new Event("change"));
+    set("i-path", `${home}\\themes.json`);
+    run(importDialog);
+    await until("import with a custom theme", () => said(importDialog).startsWith("Imported"), 60000);
+    await check(
+      "import: custom theme back, not applied by itself",
+      said(importDialog) === "Imported: 0 hosts added, 1 updated, 0 secrets, 0 keys, 1 theme." && themeCard("Abysse") !== undefined && cssVar("--bg") === "#1d2033" && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030",
+      said(importDialog),
+    );
+    importDialog.querySelector("button[value=cancel]").click();
+    themeCard("Abysse").click();
+    button($(".theme-editor"), "Delete theme").click();
     themeCard("Midnight").click();
     $("#nav-hosts").click();
     await check("back to the hosts", $("#settings").hidden && !$("#home-bar").hidden && !$("#hosts").hidden);
