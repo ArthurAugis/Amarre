@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "amarre"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "age",
  "getrandom 0.4.3",

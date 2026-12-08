@@ -82,7 +82,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\amarre.key
 Output:
 
 - `src-tauri\target\release\amarre.exe`
-- `src-tauri\target\release\bundle\nsis\Amarre_0.1.0_x64-setup.exe`
+- `src-tauri\target\release\bundle\nsis\Amarre_x.y.z_x64-setup.exe`
 
 ## Tests
 

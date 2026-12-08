@@ -80,6 +80,12 @@ let dragged: { from: View; send(to: View): void } | null = null;
 
 const syncAllTargets = () => views.forEach((view) => view.syncTargets());
 
+/** `drwxr-xr-x`, as `ls -l` writes permission bits. */
+function symbolic(mode: number, kind: Entry["kind"]): string {
+  const type = kind === "dir" ? "d" : kind === "symlink" ? "l" : "-";
+  return type + [6, 3, 0].map((shift) => ["r", "w", "x"].map((letter, bit) => ((mode >> shift) & (4 >> bit) ? letter : "-")).join("")).join("");
+}
+
 function size(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let rank = 0;
@@ -217,7 +223,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
           el("td", { className: "files-name" }, icon(entry.kind === "dir" ? "folder" : entry.kind === "symlink" ? "link" : "file"), entry.name),
           el("td", { textContent: entry.kind === "file" ? size(entry.size) : entry.kind === "dir" ? "folder" : "link" }),
           el("td", { textContent: date(entry.modified) }),
-          el("td", { textContent: entry.mode === null ? "" : entry.mode.toString(8).padStart(3, "0") }),
+          el("td", { className: "files-mode" }, ...(entry.mode === null ? [] : [el("span", { textContent: symbolic(entry.mode, entry.kind) }), ` ${entry.mode.toString(8).padStart(3, "0")}`])),
         );
         row.dataset.kind = entry.kind;
         row.dataset.name = entry.name;

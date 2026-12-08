@@ -48,25 +48,25 @@
     <main id="workspace">
       <!-- Navigation, beside the home page and the sessions alike; the title bar's menu button hides it. -->
       <aside id="sidebar">
-        <button id="nav-hosts" type="button" class="nav-item" aria-current="page">
+        <button id="nav-hosts" type="button" class="nav-item" title="Hosts" aria-current="page">
           <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M3 2.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 4.25v1.5h1.5v-1.5z M3 8.5h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z M4 10.25v1.5h1.5v-1.5z" /></svg>
           Hosts
           <span id="host-count" class="count"></span>
         </button>
-        <button id="nav-keys" type="button" class="nav-item">
+        <button id="nav-keys" type="button" class="nav-item" title="Keychain: SSH keys">
           <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.5 5a3.5 3.5 0 1 0 3.3 4.6H10l.9-.9.9.9.9-.9.9.9.9-1.1-1.1-1.1H8.8A3.5 3.5 0 0 0 5.5 5z M4.6 7.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" /></svg>
           Keychain
           <span id="key-count" class="count"></span>
         </button>
-        <button id="import-hosts" type="button" class="nav-item">
+        <button id="import-hosts" type="button" class="nav-item" title="Import hosts and keys">
           <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2h1.5v5.2l1.7-1.7 1.05 1.05L8 10.05 4.5 6.55 5.55 5.5l1.7 1.7z M2.5 11.5h11V14h-11z" /></svg>
           Import
         </button>
-        <button id="export-hosts" type="button" class="nav-item">
+        <button id="export-hosts" type="button" class="nav-item" title="Export hosts and keys">
           <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.75 10h-1.5V4.8l-1.7 1.7L4.5 5.45 8 1.95l3.5 3.5-1.05 1.05-1.7-1.7z M2.5 11.5h11V14h-11z" /></svg>
           Export
         </button>
-        <button id="nav-settings" type="button" class="nav-item">
+        <button id="nav-settings" type="button" class="nav-item" title="Settings: themes, size, updates">
           <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h6.5v1.5H2z M11.5 4H14v1.5h-2.5z M9 2.75h2v4H9z M2 10.5h2.5V12H2z M7.5 10.5H14V12H7.5z M5 9.25h2v4H5z" /></svg>
           Settings
           <span id="update-badge" class="count" hidden>Update</span>

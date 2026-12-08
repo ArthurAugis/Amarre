@@ -612,6 +612,8 @@ type Direction = "row" | "column";
 const MIN_PANE = 80;
 
 const tabBar = byId("tabs");
+// Too many tabs for the bar: they shrink, then the wheel scrolls them.
+tabBar.addEventListener("wheel", (event) => (tabBar.scrollLeft += event.deltaY || event.deltaX), { passive: true });
 const roots = byId("roots");
 const tabs: Tab[] = [];
 const paneByEl = new Map<HTMLElement, Pane>();
@@ -1397,6 +1399,7 @@ function activate(tab: Tab | null): void {
     other.label.ariaSelected = String(other === tab);
   }
   showHome(false);
+  tab?.handle.scrollIntoView({ block: "nearest", inline: "nearest" });
   tab?.focused?.term?.focus();
 }
 

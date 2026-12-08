@@ -245,7 +245,7 @@
     const rowsOf = (leaf) => [...leaf.querySelectorAll(".files-list tbody tr")].filter((node) => node.dataset.name !== "..");
     const names = (leaf) => rowsOf(leaf).map((row) => row.dataset.name).join(",");
     const row = (leaf, name) => rowsOf(leaf).find((node) => node.dataset.name === name);
-    const rights = (leaf, name) => row(leaf, name)?.lastElementChild.textContent;
+    const rights = (leaf, name) => row(leaf, name)?.lastElementChild.textContent.split(" ").pop();
     const select = (leaf, name, ctrlKey = false) => {
       row(leaf, name).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey }));
       row(leaf, name).dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
@@ -302,6 +302,7 @@
     // --- envoi : fusion, permissions distantes intactes
     enter(remote, "site");
     await until("dossier distant site", () => names(remote).includes(".env"));
+    await check("permissions en lettres et en octal", row(remote, "storage").lastElementChild.textContent === "drwxrwxr-x 775", row(remote, "storage").lastElementChild.textContent);
     await check("droits distants avant envoi", rights(remote, ".env") === "600" && rights(remote, "storage") === "775", `${rights(remote, ".env")} ${rights(remote, "storage")}`);
     go(local, `${home}\\site`);
     await until("retour au dossier local site", () => names(local).includes(".env"));
@@ -762,7 +763,7 @@
     await until("renommé par le menu", () => row(pane, "caisse") && !row(pane, "boite"));
     menuOn(row(pane, "note.txt"), "Permissions");
     answer(pane, "600");
-    await until("permissions changées par le menu", () => row(pane, "note.txt")?.lastElementChild.textContent === "600");
+    await until("permissions changées par le menu", () => row(pane, "note.txt")?.lastElementChild.textContent === "-rw------- 600");
     menuOn(row(pane, "note.txt"), "Delete");
     const beside = () => $(".flyout").getBoundingClientRect().left >= $("[role=menu]").getBoundingClientRect().right;
     await check(
@@ -858,6 +859,25 @@
     button($("#settings"), "Install and restart").click();
     await until("installation refusée en debug, message affiché", () => $("#update-status").textContent.includes("debug builds"));
     $("#nav-hosts").click();
+
+    // --- beaucoup d'onglets : ils rétrécissent, la barre de titre garde ses boutons, la page ne dépasse pas la fenêtre
+    for (let i = 0; i < 9; i++) {
+      $("#home-tab").click();
+      $(".host-open").click();
+    }
+    await until("neuf onglets ouverts", () => $$(".tab").length === 9);
+    await sleep(300);
+    const edge = $("#window-controls").getBoundingClientRect().right;
+    await check(
+      "barre de titre : onglets rétrécis, boutons de fenêtre visibles, rien ne dépasse",
+      Math.round(edge) <= innerWidth && $(".tab").getBoundingClientRect().width < 150 && document.body.scrollWidth <= innerWidth && $("#tabbar").getBoundingClientRect().width <= innerWidth,
+      `${edge} ${innerWidth} ${$(".tab").getBoundingClientRect().width}`,
+    );
+    const last = $$(".tab")[8].getBoundingClientRect();
+    const tabsBox = $("#tabs").getBoundingClientRect();
+    await check("onglet actif amené dans la partie visible de la barre", last.left >= tabsBox.left - 1 && last.right <= tabsBox.right + 1, `${last.left} ${last.right} ${tabsBox.left} ${tabsBox.right}`);
+    while ($(".tab-close")) $(".tab-close").click();
+    await sleep(400);
 
     // --- session enregistrée : l'app est tuée juste après, restart.js vérifie ce qu'elle retrouve
     await sleep(900);

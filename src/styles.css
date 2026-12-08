@@ -1715,3 +1715,104 @@ input.switch:checked::after {
 #update-status {
   color: var(--on-raised);
 }
+
+/* ---- narrow windows, and large interface sizes in a normal one ---- */
+
+/* The page never grows wider than the window, whatever a terminal or a table would like to take. */
+body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#menu-toggle,
+#layouts,
+#window-controls {
+  flex: none;
+}
+
+/* Tabs shrink before the bar scrolls. */
+.tab {
+  flex: 0 1 200px;
+  min-width: 104px;
+}
+
+.host-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+
+.pick-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+}
+
+.history {
+  flex: 0 1 300px;
+  max-width: 50%;
+}
+
+#settings .segmented {
+  flex-wrap: wrap;
+}
+
+/* File list: the name keeps a readable width; in a narrow pane the date goes first, then the size. Permissions stay. */
+.files-list {
+  container-type: inline-size;
+  /* A long transfer report must not squeeze the list away in a short window. */
+  min-height: 96px;
+}
+
+.files-list td.files-name {
+  min-width: 120px;
+}
+
+.files-mode span {
+  margin-right: 4px;
+  font-family: var(--mono);
+}
+
+@container (max-width: 560px) {
+  .files-list :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
+
+@container (max-width: 400px) {
+  .files-list :is(th, td):nth-child(2) {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  /* Icons alone: the labels stay in the page for screen readers. */
+  #home-tab,
+  #sftp-tab {
+    gap: 0;
+    padding: 0 9px;
+    font-size: 0;
+  }
+
+  #sidebar {
+    width: 56px;
+  }
+
+  .nav-item {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .nav-item .count {
+    display: none;
+  }
+
+  #hosts,
+  #keys,
+  #settings {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 620px) {
+  #layouts {
+    display: none;
+  }
+}
