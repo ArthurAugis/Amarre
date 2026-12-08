@@ -515,7 +515,7 @@ duplicateButton.addEventListener("click", () => {
   copied = editing;
   editing = null;
   byId("host-title").textContent = t("New host");
-  field.name.value = `${field.name.value} copy`;
+  field.name.value = t("{0} copy", field.name.value);
   deleteButton.hidden = duplicateButton.hidden = true;
   for (const secret of [field.password, field.passphrase]) if (secret.placeholder === t("unchanged if empty")) secret.placeholder = t("same as the copied host if empty");
   field.name.select();
@@ -1251,7 +1251,7 @@ function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): v
   };
   const find = (back: boolean) => (back ? search.findPrevious(input.value, options()) : search.findNext(input.value, options()));
   const results = search.onDidChangeResults(({ resultIndex, resultCount }) => {
-    count.textContent = input.value === "" ? "" : resultCount === 0 ? t("No results") : `${resultIndex + 1} of ${resultCount}`;
+    count.textContent = input.value === "" ? "" : resultCount === 0 ? t("No results") : t("{0} of {1}", resultIndex + 1, resultCount);
   });
   const close = () => {
     results.dispose();

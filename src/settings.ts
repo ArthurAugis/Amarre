@@ -395,7 +395,7 @@ function render(): void {
     el("p", { className: "setting-label", textContent: t("Font size") }),
     segmented(t("Font size"), SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
     el("p", { className: "setting-label", textContent: t("Scrollback") }),
-    segmented(t("Scrollback"), SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
+    segmented(t("Scrollback"), SCROLLBACKS, (lines) => t("{0} lines", lines.toLocaleString("en-US")), terminal.scrollback, (lines) => (terminal.scrollback = lines)),
     el("label", { className: "switch-row" }, reconnect, t("Reconnect automatically when the connection drops")),
     el("h2", { textContent: t("Keyboard shortcuts") }),
     el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
