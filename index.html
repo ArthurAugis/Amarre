@@ -232,6 +232,8 @@
               <option value="file">Import a key file</option>
             </select>
           </label>
+          <label data-kind="generate">Passphrase <input id="k-pass" type="password" placeholder="optional" /></label>
+          <label data-kind="generate">Repeat passphrase <input id="k-pass2" type="password" /></label>
           <label class="wide" data-kind="paste">Private key <textarea id="k-text" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
           <label class="wide" data-kind="file">
             Key file
@@ -241,7 +243,7 @@
             </span>
           </label>
         </div>
-        <p class="hint" data-kind="generate">The key is created without a passphrase and stays on this machine. Copy its public key to the server afterwards.</p>
+        <p class="hint" data-kind="generate">The key stays on this machine. With a passphrase, the file is encrypted: type the passphrase again in each host that uses the key. Copy the public key to the server afterwards.</p>
         <p class="hint" data-kind="paste">In Termius: Keychain, open the key, copy the private key, paste it here.</p>
         <p class="hint" data-kind="file">The file is copied into the keychain; the original is left untouched.</p>
         <p id="key-message" role="alert"></p>

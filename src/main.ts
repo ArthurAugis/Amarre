@@ -212,7 +212,7 @@ async function refreshKeys(): Promise<void> {
 
 function keyRow(key: KeyInfo): HTMLElement {
   const users = usersOf(key);
-  const kind = key.algorithm ? key.algorithm.replace("ssh-", "") : "encrypted";
+  const kind = key.algorithm ? key.algorithm.replace("ssh-", "") + (key.encrypted ? " with passphrase" : "") : "encrypted";
   const names = users.map((host) => host.name).join(", ");
   const usage = users.length === 0 ? "not assigned" : users.length === 1 ? names : `${users.length} hosts`;
   const copy = iconButton(`Copy the public key of ${key.name}`, "copy", async () => {
@@ -283,7 +283,7 @@ function syncKeyFields(): void {
 }
 
 function newKey(): void {
-  for (const id of ["k-name", "k-text", "k-path"]) byId<HTMLInputElement>(id).value = "";
+  for (const id of ["k-name", "k-text", "k-path", "k-pass", "k-pass2"]) byId<HTMLInputElement>(id).value = "";
   keyMessage.textContent = "";
   syncKeyFields();
   keyDialog.showModal();
@@ -305,7 +305,9 @@ byId("key-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = byId<HTMLInputElement>("k-name").value.trim();
   try {
-    if (keyKind.value === "generate") await invoke("key_generate", { name });
+    const passphrase = byId<HTMLInputElement>("k-pass").value;
+    if (keyKind.value === "generate" && passphrase !== byId<HTMLInputElement>("k-pass2").value) throw "The two passphrases differ";
+    if (keyKind.value === "generate") await invoke("key_generate", { name, passphrase });
     else if (keyKind.value === "paste") await invoke("key_add", { name, text: byId<HTMLTextAreaElement>("k-text").value });
     else await invoke("key_add", { name, path: byId<HTMLInputElement>("k-path").value.trim() });
     keyDialog.close();

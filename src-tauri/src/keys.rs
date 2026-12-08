@@ -72,13 +72,17 @@ pub fn add(dir: &Path, name: &str, text: &str) -> Result<KeyInfo, String> {
     info(&file).ok_or_else(|| String::from("Cannot read key"))
 }
 
-/// Limitation: generated keys are Ed25519 without passphrase, like `ssh-keygen -N ""`.
-/// Add a passphrase prompt (ssh-key `encrypt`) if keys ever leave the user profile unencrypted.
-pub fn generate(dir: &Path, name: &str) -> Result<KeyInfo, String> {
+/// A new Ed25519 key, as `ssh-keygen -t ed25519`. An empty passphrase leaves the file unencrypted;
+/// otherwise it is encrypted the OpenSSH way (AES-256-CTR, bcrypt-pbkdf) and the passphrase is kept nowhere.
+pub fn generate(dir: &Path, name: &str, passphrase: &str) -> Result<KeyInfo, String> {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|error| format!("No system randomness: {error}"))?;
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
     seed.fill(0);
+    let key = match passphrase {
+        "" => key,
+        passphrase => key.encrypt(&mut keys::key::safe_rng(), passphrase).map_err(|error| format!("Cannot encrypt key: {error}"))?,
+    };
     let text = key.to_openssh(LineEnding::LF).map_err(|error| format!("Cannot encode key: {error}"))?;
     add(dir, name, &text)
 }
@@ -97,13 +101,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(list(&dir).unwrap().is_empty());
 
-        let made = generate(&dir, "prod key").unwrap();
+        let made = generate(&dir, "prod key", "").unwrap();
         assert_eq!(made.name, "prodkey");
         assert!(made.public.starts_with("ssh-ed25519 ") && made.fingerprint.starts_with("SHA256:") && !made.encrypted);
         assert!(keys::load_secret_key(&made.path, None).is_ok(), "a generated key must be usable to connect");
-        assert_ne!(generate(&dir, "other").unwrap().public, made.public);
+        assert_ne!(generate(&dir, "other", "").unwrap().public, made.public);
 
-        assert!(generate(&dir, "prodkey").is_err(), "never overwrite a key");
+        assert!(generate(&dir, "prodkey", "").is_err(), "never overwrite a key");
+
+        let locked = generate(&dir, "locked", "correct horse").unwrap();
+        assert!(locked.encrypted && locked.public.starts_with("ssh-ed25519 "), "an encrypted key still shows its public half");
+        assert!(keys::load_secret_key(&locked.path, None).is_err());
+        assert!(keys::load_secret_key(&locked.path, Some("wrong")).is_err());
+        assert!(keys::load_secret_key(&locked.path, Some("correct horse")).is_ok());
+        remove(&dir, "locked").unwrap();
         assert!(add(&dir, "junk", "not a key").is_err());
         assert!(add(&dir, "..", "x").is_err());
         let pasted = std::fs::read_to_string(&made.path).unwrap().replace('\n', "\r\n");

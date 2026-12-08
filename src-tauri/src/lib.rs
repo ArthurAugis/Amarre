@@ -549,8 +549,8 @@ fn keys_list() -> Result<Vec<keys::KeyInfo>, String> {
 }
 
 #[tauri::command]
-fn key_generate(name: String) -> Result<keys::KeyInfo, String> {
-    keys::generate(&keys::default_dir()?, &name)
+fn key_generate(name: String, passphrase: String) -> Result<keys::KeyInfo, String> {
+    keys::generate(&keys::default_dir()?, &name, &passphrase)
 }
 
 /// `text` holds a pasted private key; otherwise the key is copied from the file at `path`.

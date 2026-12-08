@@ -504,6 +504,24 @@
     await until("duplicate refused", () => $("#key-message").textContent.includes("already exists"));
     $("#key-dialog button[value=cancel]").click();
     await check("a single key after the refusals", (await call("keys_list")).length === 1);
+    const lockKey = (again) => {
+      $("#new-key").click();
+      $("#k-name").value = "locked";
+      $("#k-pass").value = "correct horse";
+      $("#k-pass2").value = again;
+      $("#key-dialog button[value=save]").click();
+    };
+    lockKey("correct hose");
+    await check("passphrase fields shown for a generated key only", !$("#k-pass").closest("label").hidden && $("#k-text").closest("label").hidden);
+    await until("mismatched passphrases refused", () => $("#key-message").textContent === "The two passphrases differ");
+    $("#key-dialog button[value=cancel]").click();
+    lockKey("correct horse");
+    await until("encrypted key generated", () => $$("#keys .host strong").some((node) => node.textContent === "locked"));
+    const locked = (await call("keys_list")).find((key) => key.name === "locked");
+    await check("key with a passphrase: encrypted, public half listed", locked.encrypted && locked.public.startsWith("ssh-ed25519 ") && $$("#keys .host-target")[1].textContent === "ed25519 with passphrase, not assigned", $$("#keys .host-target")[1].textContent);
+    $$("#keys .host-edit")[1].click();
+    $$("#keys .host-edit")[1].click();
+    await until("back to a single key", () => $$("#keys .host").length === 1);
 
     $("#nav-hosts").click();
     editRow("Renamed test");
