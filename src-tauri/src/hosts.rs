@@ -37,6 +37,9 @@ pub struct Host {
     #[serde(default)]
     pub color: String,
     pub auth: HostAuth,
+    /// Identifier of the host to connect through (`ssh -J`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
 }
 
 impl Host {
@@ -44,6 +47,9 @@ impl Host {
         let blank = |value: &str| value.trim().is_empty();
         if blank(&self.id) || blank(&self.name) || blank(&self.address) || blank(&self.user) {
             return Err(String::from("Name, address and user are required"));
+        }
+        if self.jump.as_deref() == Some(self.id.as_str()) {
+            return Err(String::from("A host cannot be its own jump host"));
         }
         if self.port == 0 {
             return Err(String::from("Invalid port"));
@@ -183,6 +189,7 @@ mod tests {
             group: String::new(),
             color: String::new(),
             auth: HostAuth::Password,
+            jump: None,
         }
     }
 
@@ -214,6 +221,7 @@ mod tests {
         let file = scratch("guard");
         assert!(upsert(&file, host("a", "  ")).is_err());
         assert!(upsert(&file, Host { port: 0, ..host("a", "Prod") }).is_err());
+        assert!(upsert(&file, Host { jump: Some("a".into()), ..host("a", "Prod") }).is_err());
         assert!(upsert(&file, Host { color: "url(x)".into(), ..host("a", "Prod") }).is_err());
         assert!(upsert(&file, Host { color: "pink".into(), ..host("ok", "Prod") }).is_ok());
         remove(&file, "ok").unwrap();

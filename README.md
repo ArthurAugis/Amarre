@@ -28,6 +28,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Sort by name, size, date or permissions
 
 **Hosts and keys**
+- Jump hosts (`ssh -J`): a host can be reached through another one, itself through another
 - Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
 - Hosts as cards, with groups, colours and search
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
@@ -145,7 +146,8 @@ docs/screenshots/ Images of this README
 ## Known limitations
 
 - Windows only.
-- `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import.
+- `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
+- A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Windows reopen at the default place and size.
 - Tunnels are local forwards only (no `-R`, no `-D`), are not restarted at launch and are not part of the export.
 - Deleting in the local file pane is permanent: files do not go to the Recycle Bin.

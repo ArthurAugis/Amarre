@@ -29,6 +29,8 @@ pub struct Target {
     pub trust_fingerprint: Option<String>,
     /// What the user answered to the questions of the server (one-time code and the like), in the order asked.
     pub answers: Vec<String>,
+    /// Jump host (`ssh -J`): the connection is made from there instead of from this machine.
+    pub via: Option<Box<Target>>,
 }
 
 /// A question the server asks at login; `echo`: the answer may be shown while typed.
@@ -43,6 +45,8 @@ pub struct Question {
 pub enum ConnectError {
     UnknownHost {
         fingerprint: String,
+        /// `address:port` of the server showing this key: the host asked for, or one of its jump hosts.
+        address: String,
     },
     HostKeyChanged {
         line: usize,
@@ -99,7 +103,7 @@ fn judge_host_key(host: &str, port: u16, key: &PublicKey, trust_fingerprint: Opt
         Ok(false) if trust_fingerprint == Some(fingerprint.as_str()) => {
             known_hosts::learn_known_hosts_path(host, port, key, known_hosts_file).map_err(ConnectError::other)
         }
-        Ok(false) => Err(ConnectError::UnknownHost { fingerprint }),
+        Ok(false) => Err(ConnectError::UnknownHost { fingerprint, address: format!("{host}:{port}") }),
         Err(keys::Error::KeyChanged { line }) => Err(ConnectError::HostKeyChanged { line }),
         Err(error) => Err(ConnectError::other(error)),
     }
@@ -111,6 +115,8 @@ pub struct Handler {
     trust_fingerprint: Option<String>,
     known_hosts_file: PathBuf,
     rejection: Arc<Mutex<Option<ConnectError>>>,
+    /// Connection to the jump host: it must live as long as the one that goes through it.
+    _via: Option<Connection>,
 }
 
 impl client::Handler for Handler {
@@ -132,6 +138,16 @@ pub type Connection = client::Handle<Handler>;
 
 /// Opens the connection, checks the host key and authenticates.
 pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connection, ConnectError> {
+    let (via, tunnel) = match target.via {
+        Some(jump) => {
+            let jump = Box::pin(open(*jump, known_hosts_file.clone())).await.map_err(through_jump)?;
+            let reached = jump.channel_open_direct_tcpip(target.host.clone(), target.port.into(), "127.0.0.1", 0).await;
+            let channel =
+                reached.map_err(|error| ConnectError::other(format!("The jump host cannot reach {}:{}: {error}", target.host, target.port)))?;
+            (Some(jump), Some(channel.into_stream()))
+        }
+        None => (None, None),
+    };
     let rejection = Arc::new(Mutex::new(None));
     let handler = Handler {
         host: target.host.clone(),
@@ -139,13 +155,19 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
         trust_fingerprint: target.trust_fingerprint,
         known_hosts_file,
         rejection: rejection.clone(),
+        _via: via,
     };
     let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), ..Default::default() });
     // A refused host key comes back from russh as a generic error:
     // the real reason is the one left in `rejection`.
     let explain = |error: russh::Error| rejection.lock().unwrap().take().unwrap_or_else(|| ConnectError::other(error));
 
-    let connecting = client::connect(config, (target.host.as_str(), target.port), handler);
+    let connecting = async {
+        match tunnel {
+            Some(stream) => client::connect_stream(config, stream, handler).await,
+            None => client::connect(config, (target.host.as_str(), target.port), handler).await,
+        }
+    };
     let mut session =
         tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| ConnectError::other("Connection timed out"))?.map_err(&explain)?;
 
@@ -174,6 +196,17 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
             Ok(session)
         }
         client::AuthResult::Failure { .. } => Err(ConnectError::AuthFailed),
+    }
+}
+
+/// A failure of the jump host, told apart from one of the host asked for. Host key questions pass as they are: they name their server.
+fn through_jump(error: ConnectError) -> ConnectError {
+    match error {
+        ConnectError::AuthFailed => ConnectError::other("Jump host: authentication refused"),
+        // Limitation: answers typed by the user go to the host asked for only.
+        ConnectError::Interactive { .. } => ConnectError::other("Jump host: it asks for a code at login, which is not supported for a jump host"),
+        ConnectError::Other { message } if !message.starts_with("Jump host: ") => ConnectError::other(format!("Jump host: {message}")),
+        known => known,
     }
 }
 
@@ -312,6 +345,7 @@ mod tests {
             auth: Auth::Password { password: password.into() },
             trust_fingerprint,
             answers: Vec::new(),
+            via: None,
         }
     }
 
@@ -325,7 +359,7 @@ mod tests {
         let file = known_hosts_file("trust");
 
         let refused = connect(target(port, "secret", None), file.clone(), |_| {}).await;
-        let Err(ConnectError::UnknownHost { fingerprint }) = refused else {
+        let Err(ConnectError::UnknownHost { fingerprint, .. }) = refused else {
             panic!("un host inconnu doit être refusé");
         };
         assert!(fingerprint.starts_with("SHA256:"));
@@ -383,6 +417,33 @@ mod tests {
         // "pam": the password itself is a question; the saved one answers it, only the code is left to the user.
         assert_eq!(attempt("pam", &[]).await, code("Two-factor"));
         assert_eq!(attempt("pam", &[testserver::CODE]).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_host_is_reached_through_its_jump_host_and_each_key_is_checked() {
+        let (jump, inner) = (start_server().await, start_server().await);
+        let file = known_hosts_file("jump");
+        let through = |trust: Option<String>, jump_password: &str| {
+            let target = Target { via: Some(Box::new(target(jump, jump_password, trust.clone()))), ..target(inner, "secret", trust) };
+            let file = file.clone();
+            async move { exec(target, file, "history").await }
+        };
+
+        // Both servers are unknown: the jump host is named first, then the host behind it.
+        let Err(ConnectError::UnknownHost { fingerprint, address }) = through(None, "secret").await else {
+            panic!("the jump host must be refused first");
+        };
+        assert_eq!(address, format!("{HOST}:{jump}"));
+        // The two test servers show the same key: the jump host is recorded by hand, so that only it becomes known.
+        known_hosts::learn_known_hosts_path(HOST, jump, testserver::host_key().public_key(), &file).unwrap();
+        let Err(ConnectError::UnknownHost { address, .. }) = through(None, "secret").await else {
+            panic!("the host behind must be refused next");
+        };
+        assert_eq!(address, format!("{HOST}:{inner}"));
+
+        // Both trusted: a command runs on the host behind, through the jump host.
+        assert!(!through(Some(fingerprint), "secret").await.unwrap().is_empty());
+        assert_eq!(through(None, "faux").await.err(), Some(ConnectError::other("Jump host: authentication refused")));
     }
 
     #[tokio::test]

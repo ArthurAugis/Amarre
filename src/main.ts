@@ -31,10 +31,12 @@ interface Host {
   group: string;
   color: string;
   auth: HostAuth;
+  /** Identifier of the host to connect through, if any. */
+  jump?: string | null;
 }
 
 type ConnectError =
-  | { kind: "unknownHost"; fingerprint: string }
+  | { kind: "unknownHost"; fingerprint: string; address: string }
   | { kind: "hostKeyChanged"; line: number }
   | { kind: "authFailed" }
   | { kind: "interactive"; name: string; instructions: string; questions: { prompt: string; echo: boolean }[] }
@@ -369,6 +371,7 @@ const field = {
   key: byId<HTMLSelectElement>("f-key"),
   keyPath: byId<HTMLInputElement>("f-key-path"),
   passphrase: byId<HTMLInputElement>("f-passphrase"),
+  jump: byId<HTMLSelectElement>("f-jump"),
 };
 let editing: Host | null = null;
 
@@ -389,6 +392,11 @@ function editHost(host: Host | null): void {
   field.group.value = host?.group ?? "";
   const colors = [...hostForm.querySelectorAll<HTMLInputElement>("[name=f-color]")];
   (colors.find((radio) => radio.value === host?.color) ?? colors[0]).checked = true;
+  field.jump.replaceChildren(
+    el("option", { value: "", textContent: "None: direct connection" }),
+    ...hosts.filter((known) => known.id !== host?.id).map((known) => el("option", { value: known.id, textContent: known.name })),
+  );
+  field.jump.value = hosts.some((known) => known.id === host?.jump) ? host!.jump! : "";
   field.auth.value = host?.auth.kind ?? "password";
   const path = host?.auth.kind === "key" ? host.auth.path : "";
   field.key.replaceChildren(
@@ -436,6 +444,7 @@ hostForm.addEventListener("submit", async (event) => {
     group: field.group.value.trim(),
     color: hostForm.querySelector<HTMLInputElement>("[name=f-color]:checked")!.value,
     auth: kind === "password" ? { kind } : { kind, path: field.key.value || field.keyPath.value.trim() },
+    jump: field.jump.value || null,
   };
   try {
     await invoke("host_save", { host, secret });
@@ -608,11 +617,12 @@ const hostKeyDialog = byId<HTMLDialogElement>("host-key");
 let trustQueue: Promise<unknown> = Promise.resolve();
 
 /** One question at a time, even when several panes connect together. */
-function askTrust(host: Host, fingerprint: string): Promise<boolean> {
+function askTrust(host: Host, fingerprint: string, address: string): Promise<boolean> {
   const answer = trustQueue.then(
     () =>
       new Promise<boolean>((resolve) => {
-        byId("host-key-name").textContent = host.name;
+        // A jump host shows its own key: it is named by its address, the only thing the key is tied to.
+        byId("host-key-name").textContent = address === `${host.address}:${host.port}` ? host.name : `${address}, on the way to ${host.name},`;
         byId("fingerprint").textContent = fingerprint;
         hostKeyDialog.returnValue = "cancel";
         hostKeyDialog.addEventListener("close", () => resolve(hostKeyDialog.returnValue === "trust"), { once: true });
@@ -758,7 +768,7 @@ async function connect(pane: Pane, trustFingerprint: string | null = null, attem
     setState(pane, "connected");
   } catch (caught) {
     const error = caught as ConnectError;
-    if (error.kind === "unknownHost" && paneByEl.has(pane.el) && (await askTrust(host, error.fingerprint))) {
+    if (error.kind === "unknownHost" && paneByEl.has(pane.el) && (await askTrust(host, error.fingerprint, error.address))) {
       return connect(pane, error.fingerprint, attempt, answers);
     }
     if (error.kind === "interactive" && paneByEl.has(pane.el)) {
@@ -1030,7 +1040,7 @@ function startFiles(pane: Pane, host: Host | null, path?: string): void {
   pane.files = mountFiles(pane.body, {
     host,
     path,
-    askTrust: (fingerprint) => askTrust(host!, fingerprint),
+    askTrust: (fingerprint, address) => askTrust(host!, fingerprint, address),
     askQuestions: (asked) => askQuestions(host!, asked as Extract<ConnectError, { kind: "interactive" }>),
     describe: (error) => describe(error as ConnectError),
     onState: (state) => setState(pane, state),

@@ -74,14 +74,27 @@ fn host_delete(id: String) -> Result<(), String> {
 
 /// The secret is read here, from the Credential Manager: it never goes through the interface.
 fn target_for(host_id: &str, trust_fingerprint: Option<String>, answers: Vec<String>) -> Result<(Target, std::path::PathBuf), ConnectError> {
+    let known_hosts_file = ssh::default_known_hosts().ok_or_else(|| ConnectError::other("User folder not found"))?;
+    Ok((target_through(host_id, trust_fingerprint, answers, 0)?, known_hosts_file))
+}
+
+/// The target of a host, with the chain of its jump hosts. `hops`: how many hosts already go through this one.
+fn target_through(host_id: &str, trust_fingerprint: Option<String>, answers: Vec<String>, hops: u8) -> Result<Target, ConnectError> {
+    if hops > 4 {
+        return Err(ConnectError::other("Jump hosts: too many in a row, or they go through each other"));
+    }
     let host = hosts::default_file().and_then(|file| hosts::find(&file, host_id)).map_err(ConnectError::other)?;
     let secret = hosts::secret(host_id).map_err(ConnectError::other)?;
     let auth = match host.auth {
-        HostAuth::Password => Auth::Password { password: secret.ok_or_else(|| ConnectError::other("No password saved for this host"))? },
+        HostAuth::Password => Auth::Password { password: secret.ok_or_else(|| ConnectError::other(format!("No password saved for {}", host.name)))? },
         HostAuth::Key { path } => Auth::Key { path, passphrase: secret },
     };
-    let known_hosts_file = ssh::default_known_hosts().ok_or_else(|| ConnectError::other("User folder not found"))?;
-    Ok((Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint, answers }, known_hosts_file))
+    // The fingerprint the user accepted goes to every hop: it only ever matches the one server that shows this key.
+    let via = match host.jump.filter(|jump| !jump.is_empty()) {
+        Some(jump) => Some(Box::new(target_through(&jump, trust_fingerprint.clone(), Vec::new(), hops + 1)?)),
+        None => None,
+    };
+    Ok(Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint, answers, via })
 }
 
 /// Terminal output is sent as raw bytes (an ArrayBuffer on the interface side),

@@ -47,7 +47,7 @@ interface Progress {
 export interface FilesOptions {
   /** Null: local disk. */
   host: { id: string; name: string } | null;
-  askTrust(fingerprint: string): Promise<boolean>;
+  askTrust(fingerprint: string, address: string): Promise<boolean>;
   /** Questions of the server at login, passed as received; `null` when the user gave up. */
   askQuestions(asked: unknown): Promise<string[] | null>;
   describe(error: unknown): string;
@@ -678,8 +678,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       options.onState("connected");
       await load(options.path || view.path);
     } catch (caught) {
-      const error = caught as { kind?: string; fingerprint?: string };
-      if (error.kind === "unknownHost" && views.has(view) && (await options.askTrust(error.fingerprint!))) {
+      const error = caught as { kind?: string; fingerprint?: string; address?: string };
+      if (error.kind === "unknownHost" && views.has(view) && (await options.askTrust(error.fingerprint!, error.address!))) {
         return connect(error.fingerprint, answers);
       }
       if (error.kind === "interactive" && views.has(view)) {

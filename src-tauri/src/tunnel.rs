@@ -77,6 +77,7 @@ mod tests {
             auth: Auth::Password { password: testserver::PASSWORD.into() },
             trust_fingerprint,
             answers: Vec::new(),
+            via: None,
         }
     }
 
@@ -87,7 +88,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
 
         // Port 0: the system picks a free one. An unknown host key is refused, as for a terminal.
-        let Err(ConnectError::UnknownHost { fingerprint }) = open(target(server, None), file.clone(), 0).await else {
+        let Err(ConnectError::UnknownHost { fingerprint, .. }) = open(target(server, None), file.clone(), 0).await else {
             panic!("an unknown host must be refused");
         };
         let tunnel = open(target(server, Some(fingerprint)), file.clone(), 0).await.expect("trusted host");

@@ -155,6 +155,29 @@
     await until("echo", () => screen().includes("hello"));
     await check("input sent back", true);
 
+    // --- jump host: a host reached through another one (here the same test server, twice)
+    $("#home-tab").click();
+    $("#new-host").click();
+    await check("jump host: the other hosts are offered, none by default", [...$("#f-jump").options].map((option) => option.textContent).join("|") === "None: direct connection|Renamed test" && $("#f-jump").value === "");
+    fillHost({ name: "Behind bastion", address: "127.0.0.1", port: "2222", user: "test", group: "", auth: "password", password: "secret", jump: (await call("hosts_list"))[0].id });
+    await save();
+    await until("host behind a jump host listed", () => hostNames().includes("Behind bastion"));
+    const behind = (await call("hosts_list")).find((host) => host.name === "Behind bastion");
+    await check("jump host saved with the host", behind.jump === (await call("hosts_list"))[0].id);
+    $$(".host-open").find((row) => row.textContent.includes("Behind bastion")).click();
+    await until("connected through the jump host", () => state(0) === "connected");
+    await until("banner through the jump host", () => screen().includes("Amarre test server"));
+    type("via");
+    await until("echo through the jump host", () => screen().includes("via"));
+    await check("terminal open through the jump host", true);
+    $$(".tab-close").at(-1).click();
+    $("#home-tab").click();
+    editRow("Behind bastion");
+    await check("jump host pre-selected on edit, the host itself not offered", $("#f-jump").value === behind.jump && $("#f-jump").options.length === 2);
+    $("#delete-host").click();
+    $("#delete-host").click();
+    await until("host behind a jump host deleted", () => !hostNames().includes("Behind bastion"));
+
     // --- two-factor login: the server asks a code after the password, a dialog passes the question on
     $("#home-tab").click();
     $("#new-host").click();

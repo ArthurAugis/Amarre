@@ -160,7 +160,8 @@ impl server::Handler for Client {
         Ok(())
     }
 
-    /// Forwarding (`ssh -L`) without any outgoing connection: the channel names the destination asked for, then echoes.
+    /// Forwarding (`ssh -L`, `ssh -J`). Towards this machine, the connection is really made, so one test server can be
+    /// the jump host of another. Any other destination is only named on the channel, which then echoes: nothing goes out.
     async fn channel_open_direct_tcpip(
         &mut self,
         channel: Channel<Msg>,
@@ -173,6 +174,12 @@ impl server::Handler for Client {
     ) -> Result<(), Self::Error> {
         reply.accept().await;
         let greeting = format!("{host_to_connect}:{port_to_connect}\n");
+        if host_to_connect == "127.0.0.1" {
+            if let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port_to_connect as u16)).await {
+                tokio::spawn(async move { tokio::io::copy_bidirectional(&mut local, &mut channel.into_stream()).await });
+            }
+            return Ok(());
+        }
         tokio::spawn(async move {
             let (mut incoming, mut outgoing) = tokio::io::split(channel.into_stream());
             if tokio::io::AsyncWriteExt::write_all(&mut outgoing, greeting.as_bytes()).await.is_ok() {

@@ -215,6 +215,7 @@ mod tests {
             group: "Clients".into(),
             color: "pink".into(),
             auth,
+            jump: None,
         }
     }
 
