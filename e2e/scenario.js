@@ -582,7 +582,7 @@
     await check("SSH tab: terminals only, no switch to files", leaves()[1].querySelector(".segmented") === null && sshCards() === "Terminal on Renamed test", sshCards());
     press(leaves()[1], "Close pane");
     await check("no history outside an open terminal", leaves()[0].querySelector(".history") === null && !leaves()[0].querySelector(".leaf-history").hidden);
-    press(leaves()[0], "Command history");
+    press(leaves()[0], "History and snippets");
     const past = () => [...leaves()[0].querySelectorAll(".history-list button")].map((node) => node.textContent);
     await until("history loaded", () => past().length === 3);
     await check("history: recent first, without duplicate", past().join("|") === "tail -f storage/logs/laravel.log|cd /var/www/site|php artisan migrate --force", past().join("|"));
@@ -604,7 +604,41 @@
     type("\r");
     await until("history: command of the open session listed first", () => past()[0] === "git status > out.txt", 5000);
     await check("history: typed command added once, remote ones kept", past().length === 4 && past()[1] === "tail -f storage/logs/laravel.log", past().join("|"));
-    press(leaves()[0], "Command history");
+
+    // --- snippets: saved commands in the same panel, sent to one terminal or to all of the tab
+    const side = () => leaves()[0].querySelector(".history");
+    const listMode = (label) => [...side().querySelectorAll(".segmented button")].find((node) => node.textContent === label).click();
+    const saved = () => [...side().querySelectorAll(".snippet-row > button:first-child")].map((node) => node.textContent);
+    listMode("Snippets");
+    await check("snippets: empty at first, form shown", saved().length === 0 && !side().querySelector(".snippet-add").hidden && side().querySelector(".hint") !== null);
+    side().querySelector('[aria-label="Snippet name"]').value = "Load";
+    side().querySelector('[aria-label="Snippet command"]').value = "uptime";
+    side().querySelector(".snippet-add").requestSubmit();
+    listMode("History");
+    [...side().querySelectorAll(".history-list button")].find((node) => node.textContent === "cd /var/www/site").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+    $$("[role=menuitem]").find((item) => item.textContent === "Save as snippet").click();
+    listMode("Snippets");
+    const bin = side().querySelector(".snippet-row .icon").getBoundingClientRect();
+    await check(
+      "snippets: saved from the form and from the history, kept in storage",
+      saved().join("|") === "Load|cd /var/www/site" && JSON.parse(localStorage.getItem("amarre.snippets")).length === 2 && bin.width === 28 && side().querySelector(".snippet-row").getBoundingClientRect().height === 28,
+      saved().join("|"),
+    );
+    side().querySelector(".snippet-row button").click();
+    await until("snippet placed at the prompt", () => text(leaves()[0]).includes("uptime"));
+    press(leaves()[0], "Split right");
+    leaves()[1].querySelector('[aria-label="Terminal on Renamed test"]').click();
+    await until("second terminal for the snippets", () => state(1) === "connected" && text(leaves()[1]).includes("Amarre test server"));
+    for (const node of side().querySelectorAll(".history-option input")) node.click();
+    side().querySelectorAll(".snippet-row button")[2].click();
+    await until("snippet run in every terminal of the tab", () => text(leaves()[0]).includes("cd /var/www/site") && text(leaves()[1]).includes("cd /var/www/site"));
+    listMode("History");
+    await check("snippet run at once: counted as a command of the session", past()[0] === "cd /var/www/site" && past().length === 4, past().join("|"));
+    listMode("Snippets");
+    for (const node of side().querySelectorAll(".snippet-row .icon")) node.click();
+    await check("snippets deleted", saved().length === 0 && localStorage.getItem("amarre.snippets") === "[]");
+    press(leaves()[1], "Close pane");
+    press(leaves()[0], "History and snippets");
     await check("history panel closed", leaves()[0].querySelector(".history") === null);
     $(".tab-close").click();
 

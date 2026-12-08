@@ -738,7 +738,7 @@ function createPane(tab: Tab): Pane {
   const title = el("span", { className: "leaf-title" });
   const body = el("div", { className: "leaf-body" });
   const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, sessionId: null, connecting: false };
-  const historyButton = iconButton("Command history", "history", () => toggleHistory(pane));
+  const historyButton = iconButton("History and snippets", "history", () => toggleHistory(pane));
   historyButton.classList.add("leaf-history");
   historyButton.hidden = true;
   const findButton = iconButton("Find in terminal (Ctrl+Shift+F)", "search", () => pane.find?.());
@@ -808,6 +808,12 @@ function showPicker(pane: Pane): void {
 /** Commands run from this window's terminals, most recent first, by host identifier. Kept in memory only. */
 const typedCommands = new Map<string, string[]>();
 
+function remember(hostId: string, command: string): void {
+  const known = typedCommands.get(hostId) ?? [];
+  typedCommands.set(hostId, [command, ...known.filter((each) => each !== command)].slice(0, 500));
+  for (const tab of tabs) for (const other of panesOf(tab)) if (other.host?.id === hostId) other.history?.dispatchEvent(new Event("typed"));
+}
+
 /**
  * Called when Enter is pressed: notes the command on the line of the cursor, read from the screen so that
  * completed and recalled commands are seen as run. The remote history file only gets them when the shell exits.
@@ -822,15 +828,35 @@ function noteCommand(pane: Pane): void {
   let line = buffer.getLine(row)?.translateToString(true) ?? "";
   while (buffer.getLine(++row)?.isWrapped) line += buffer.getLine(row)!.translateToString(true);
   const command = /^[^$#%>❯]*[$#%>❯]\s(.*)$/.exec(line)?.[1].trim();
-  if (!command) return;
-  const known = typedCommands.get(pane.host.id) ?? [];
-  typedCommands.set(pane.host.id, [command, ...known.filter((each) => each !== command)].slice(0, 500));
-  for (const tab of tabs) for (const other of panesOf(tab)) if (other.host?.id === pane.host.id) other.history?.dispatchEvent(new Event("typed"));
+  if (command) remember(pane.host.id, command);
+}
+
+/** A saved command. `name` may be empty: the command is then its own label. */
+interface Snippet {
+  name: string;
+  command: string;
+}
+// In localStorage, like the settings: shared by every window, whatever the host.
+const SNIPPETS = "amarre.snippets";
+
+function snippets(): Snippet[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(SNIPPETS) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((each) => typeof each?.name === "string" && typeof each?.command === "string" && each.command !== "") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Saves `command` as a snippet; one with the same command is replaced. */
+function saveSnippet(name: string, command: string): void {
+  localStorage.setItem(SNIPPETS, JSON.stringify([...snippets().filter((each) => each.command !== command), { name, command }]));
 }
 
 /**
- * Side panel of a terminal: the commands run in this window's terminals, then the account's past ones.
- * A click types one at the prompt, without running it.
+ * Side panel of a terminal, in two lists: the history (commands run in this window's terminals, then the account's
+ * past ones) and the snippets. A click types a command at the prompt; the options below run it at once, or send it
+ * to every terminal of the tab.
  */
 async function toggleHistory(pane: Pane): Promise<void> {
   if (pane.history) {
@@ -840,44 +866,104 @@ async function toggleHistory(pane: Pane): Promise<void> {
     return;
   }
   if (pane.host === null || pane.term === null) return;
-  const filter = el("input", { type: "search", placeholder: "Filter history", ariaLabel: "Filter history" });
-  const list = el("div", { className: "history-list" });
-  const panel = (pane.history = el("aside", { className: "history" }, filter, list));
-  pane.body.append(panel);
-
+  const hostId = pane.host.id;
+  let mode: "history" | "snippets" = "history";
   let commands: string[] = [];
-  const render = (note = "") => {
-    const typed = filter.value.trim().toLowerCase();
-    const recent = typedCommands.get(pane.host!.id) ?? [];
-    const shown = [...recent, ...commands.filter((command) => !recent.includes(command))].filter((command) => command.toLowerCase().includes(typed));
-    if (note || shown.length === 0) return list.replaceChildren(el("p", { className: "hint", textContent: note || "No commands." }));
-    list.replaceChildren(
-      ...shown.map((command) =>
+  let note = "Loading history";
+
+  const filter = el("input", { type: "search", placeholder: "Filter", ariaLabel: "Filter commands" });
+  const list = el("div", { className: "history-list" });
+  const option = (text: string) => {
+    const input = el("input", { type: "checkbox", className: "switch" });
+    return [input, el("label", { className: "history-option" }, input, text)] as const;
+  };
+  const [runNow, runLabel] = option("Run at once");
+  const [everywhere, everywhereLabel] = option("All terminals of this tab");
+  const send = (command: string) => {
+    for (const target of everywhere.checked ? panesOf(pane.tab) : [pane]) {
+      if (target.sessionId === null || target.term === null) continue;
+      // Without "Run at once", no line ending: the command waits at the prompt to be edited or run.
+      invoke("ssh_write", { id: target.sessionId, data: runNow.checked ? `${command}\r` : command });
+      if (runNow.checked && target.host) remember(target.host.id, command);
+    }
+    pane.term?.focus();
+  };
+
+  const name = el("input", { placeholder: "Name (optional)", ariaLabel: "Snippet name", maxLength: 60 });
+  const command = el("input", { placeholder: "Command", ariaLabel: "Snippet command", required: true, spellcheck: false });
+  const add = el("form", { className: "snippet-add" }, name, command, el("button", { type: "submit", textContent: "Save snippet" }));
+  add.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (command.value.trim() === "") return;
+    saveSnippet(name.value.trim(), command.value.trim());
+    name.value = command.value = "";
+    render();
+  });
+
+  const modes = el("div", { className: "segmented", role: "group", ariaLabel: "List" });
+  const render = () => {
+    modes.replaceChildren(
+      ...(["history", "snippets"] as const).map((each) =>
         el("button", {
           type: "button",
-          textContent: command,
-          title: command,
+          textContent: each === "history" ? "History" : "Snippets",
+          ariaPressed: String(mode === each),
           onclick: () => {
-            // No line ending: the command waits at the prompt for the user to edit or run it.
-            if (pane.sessionId !== null) invoke("ssh_write", { id: pane.sessionId, data: command });
-            pane.term?.focus();
+            mode = each;
+            render();
           },
         }),
       ),
     );
+    add.hidden = mode === "history";
+    const typed = filter.value.trim().toLowerCase();
+    const empty = (text: string) => list.replaceChildren(el("p", { className: "hint", textContent: text }));
+    if (mode === "snippets") {
+      const shown = snippets().filter((each) => `${each.name}\n${each.command}`.toLowerCase().includes(typed));
+      if (shown.length === 0) return empty(typed ? "No snippet matches." : "No snippets yet. Save a command below, or right-click one in the history.");
+      return list.replaceChildren(
+        ...shown.map((each) =>
+          el(
+            "div",
+            { className: "snippet-row" },
+            el("button", { type: "button", textContent: each.name || each.command, title: each.command, onclick: () => send(each.command) }),
+            iconButton(`Delete snippet ${each.name || each.command}`, "trash", () => {
+              localStorage.setItem(SNIPPETS, JSON.stringify(snippets().filter((other) => other.command !== each.command)));
+              render();
+            }),
+          ),
+        ),
+      );
+    }
+    const recent = typedCommands.get(hostId) ?? [];
+    const shown = [...recent, ...commands.filter((each) => !recent.includes(each))].filter((each) => each.toLowerCase().includes(typed));
+    if (note || shown.length === 0) return empty(note || "No commands.");
+    list.replaceChildren(
+      ...shown.map((each) =>
+        el("button", {
+          type: "button",
+          textContent: each,
+          title: each,
+          onclick: () => send(each),
+          oncontextmenu: (event: MouseEvent) => contextMenu(event, [["Save as snippet", () => saveSnippet("", each)]]),
+        }),
+      ),
+    );
   };
-  let note = "Loading history";
-  filter.addEventListener("input", () => render(note));
-  panel.addEventListener("typed", () => render());
-  render(note);
+
+  const panel = (pane.history = el("aside", { className: "history" }, modes, filter, list, add, runLabel, everywhereLabel));
+  pane.body.append(panel);
+  filter.addEventListener("input", render);
+  panel.addEventListener("typed", render);
+  render();
   try {
-    commands = await invoke<string[]>("ssh_history", { hostId: pane.host.id });
+    commands = await invoke<string[]>("ssh_history", { hostId });
     note = "";
   } catch (error) {
     // The commands of this window stay available without the remote file.
-    note = typedCommands.has(pane.host.id) ? "" : describe(error as ConnectError);
+    note = typedCommands.has(hostId) ? "" : describe(error as ConnectError);
   }
-  render(note);
+  render();
 }
 
 function startFiles(pane: Pane, host: Host | null, path?: string): void {

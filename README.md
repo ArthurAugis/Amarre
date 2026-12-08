@@ -13,6 +13,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Tab groups with names and colours, drag to reorder, collapse, and move tabs or whole groups to another window without dropping the session
 - Search in the terminal output (Ctrl+Shift+F)
 - Keyboard shortcuts for tabs and splits, listed in Settings
+- Snippets: saved commands, typed at the prompt or run at once, in one terminal or in every terminal of the tab
 - Command history panel, including what you just ran in the open terminals: click a command to place it on the prompt, ready to run
 - Open tabs, groups, splits and folders are restored at the next launch
 
@@ -118,7 +119,7 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 | Open tabs and groups | `%APPDATA%\amarre\session.json` |
 | Passwords and passphrases | Windows Credential Manager |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
-| Themes, interface size and terminal settings | WebView local storage |
+| Themes, interface size, terminal settings and snippets | WebView local storage |
 
 ## Tech stack
 
