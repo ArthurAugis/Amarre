@@ -45,6 +45,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Terminal font, font size and scrollback; terminal colours follow the theme, light ones included
 - Built-in updates from GitHub releases, checked at startup (optional) or on demand
 - Custom title bar, menus, dropdowns and tooltips
+- Interface in English or French; another language is one file to add (see Translations)
 
 ![Split terminals with the command history panel](docs/screenshots/terminal.png)
 
@@ -119,6 +120,24 @@ powershell -ExecutionPolicy Bypass -File e2e\run.ps1
 
 The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never touches your hosts, `known_hosts` or credentials. It launches the app twice to check that tabs and settings survive a restart.
 
+## Translations
+
+The interface is written in English. Every other language is one file, `src/locales/<code>.json`, that maps each English text to its translation. To add a language, German for example:
+
+```powershell
+npm run i18n -- de
+```
+
+This creates `src/locales/de.json` with every text of the interface. Then:
+
+1. Set `"@language"` to the name shown in Settings (`"Deutsch"`).
+2. Fill in the translations. `{0}`, `{1}` stand for values (a name, a number): keep them, in any order. A text left empty shows in English.
+3. Run `npm run i18n` again: it lists what is still to translate, and fails as long as something is missing.
+
+The language then shows in Settings by itself; it applies when Amarre restarts. Nothing is to be declared in the code.
+
+After changing texts in the code, `npm run i18n` updates every locale file: new texts are added empty, those no longer used are removed. In TypeScript, a text of the interface goes through `t("Delete {0}?", name)` (see `src/i18n.ts`); the texts of `index.html` are picked up as written.
+
 ## Where data is stored
 
 | Data | Location |
@@ -142,12 +161,16 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 
 ```
 src/              Interface (TypeScript, CSS)
+src/locales/      Translations of the interface, one file per language
+scripts/          Check and update of the translation files
 src-tauri/src/    Backend (Rust): SSH, SFTP, transfers, keychain, import and export
 e2e/              End-to-end scenario and its runner
 docs/screenshots/ Images of this README
 ```
 
 ## Known limitations
+
+- Messages that come from the system or from the server (a refused connection, a file error) stay in English; file sizes and dates keep one format in every language.
 
 - Windows only.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.

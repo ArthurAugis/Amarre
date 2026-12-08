@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { el, icon, iconButton } from "./dom";
+import { t } from "./i18n";
 
 type Kind = "local" | "remote" | "dynamic";
 
@@ -31,9 +32,9 @@ type HostRef = { id: string; name: string };
 const KEY = "amarre.tunnels";
 
 const KINDS: [Kind, string][] = [
-  ["local", "Local: a port here leads to the host's side (-L)"],
-  ["remote", "Remote: a port of the host leads here (-R)"],
-  ["dynamic", "SOCKS proxy: a port here, any destination (-D)"],
+  ["local", t("Local: a port here leads to the host's side (-L)")],
+  ["remote", t("Remote: a port of the host leads here (-R)")],
+  ["dynamic", t("SOCKS proxy: a port here, any destination (-D)")],
 ];
 
 function stored(): Tunnel[] {
@@ -79,8 +80,8 @@ export function mountTunnels(
   const list = el("div");
   const message = el("p", { className: "hint error", role: "alert" });
 
-  const host = el("select", { ariaLabel: "Host" });
-  const kind = el("select", { ariaLabel: "Kind of tunnel" }, ...KINDS.map(([value, textContent]) => el("option", { value, textContent })));
+  const host = el("select", { ariaLabel: t("Host") });
+  const kind = el("select", { ariaLabel: t("Kind of tunnel") }, ...KINDS.map(([value, textContent]) => el("option", { value, textContent })));
   const port = () => el("input", { type: "number", min: "1", max: "65535", required: true });
   const localPort = port();
   const remoteHost = el("input", { value: "localhost" });
@@ -89,24 +90,24 @@ export function mountTunnels(
   // The wording follows the kind: the same three fields do not mean the same thing for each.
   const localText = el("span");
   const remoteText = el("span");
-  const remoteHostLabel = el("label", {}, "Destination, as seen from the host ", remoteHost);
+  const remoteHostLabel = el("label", {}, t("Destination, as seen from the host "), remoteHost);
   const remotePortLabel = el("label", {}, remoteText, remotePort);
-  const formTitle = el("h2", { textContent: "New tunnel" });
+  const formTitle = el("h2", { textContent: t("New tunnel") });
   const form = el(
     "form",
     { className: "fields tunnel-add", autocomplete: "off" },
-    el("label", { className: "wide" }, "Through host ", host),
-    el("label", { className: "wide" }, "Kind ", kind),
+    el("label", { className: "wide" }, t("Through host "), host),
+    el("label", { className: "wide" }, t("Kind "), kind),
     el("label", { className: "wide" }, localText, localPort),
     remoteHostLabel,
     remotePortLabel,
-    el("label", { className: "wide tunnel-auto" }, auto, "Start with Amarre"),
-    el("button", { type: "submit", className: "wide", textContent: "Add tunnel" }),
+    el("label", { className: "wide tunnel-auto" }, auto, t("Start with Amarre")),
+    el("button", { type: "submit", className: "wide", textContent: t("Add tunnel") }),
   );
   function syncKind(): void {
     const chosen = kind.value as Kind;
-    localText.textContent = { local: "Local port, on this computer ", remote: "Port of this computer that receives ", dynamic: "SOCKS port, on this computer " }[chosen];
-    remoteText.textContent = chosen === "remote" ? "Port opened on the host " : "Destination port ";
+    localText.textContent = { local: t("Local port, on this computer "), remote: t("Port of this computer that receives "), dynamic: t("SOCKS port, on this computer ") }[chosen];
+    remoteText.textContent = chosen === "remote" ? t("Port opened on the host ") : t("Destination port ");
     remoteHostLabel.hidden = chosen !== "local";
     remotePortLabel.hidden = chosen === "dynamic";
     remotePortLabel.className = chosen === "remote" ? "wide" : "";
@@ -146,7 +147,7 @@ export function mountTunnels(
     try {
       await (asking ? login(tunnel.hostId, run) : run());
     } catch (error) {
-      message.textContent = `Port ${listening(tunnel)}: ${describe(error)}.`;
+      message.textContent = t("Port {0}: {1}.", listening(tunnel), describe(error));
     }
     starting.delete(tunnel.id);
     render();
@@ -159,23 +160,23 @@ export function mountTunnels(
 
   function row(tunnel: Tunnel): HTMLElement {
     const on = running.has(tunnel.id);
-    const via = hosts().find((each) => each.id === tunnel.hostId)?.name ?? "deleted host";
+    const via = hosts().find((each) => each.id === tunnel.hostId)?.name ?? t("deleted host");
     const tile = el("span", { className: "host-tile" }, icon("link"));
     tile.dataset.color = on ? "green" : "grey";
-    const state = starting.has(tunnel.id) ? "connecting" : on ? "running" : "stopped";
+    const state = starting.has(tunnel.id) ? t("connecting") : on ? t("running") : t("stopped");
     const [name, route] =
       tunnel.kind === "remote"
-        ? [`${via}:${tunnel.remotePort}`, `to localhost:${tunnel.localPort} on this computer`]
+        ? [`${via}:${tunnel.remotePort}`, t("to localhost:{0} on this computer", tunnel.localPort)]
         : tunnel.kind === "dynamic"
-          ? [`localhost:${tunnel.localPort}`, `SOCKS proxy via ${via}`]
-          : [`localhost:${tunnel.localPort}`, `to ${tunnel.remoteHost}:${tunnel.remotePort} via ${via}`];
-    const switcher = el("button", { type: "button", className: "tunnel-toggle", textContent: on ? "Stop" : "Start", onclick: () => toggle(tunnel) });
+          ? [`localhost:${tunnel.localPort}`, t("SOCKS proxy via {0}", via)]
+          : [`localhost:${tunnel.localPort}`, t("to {0}:{1} via {2}", tunnel.remoteHost, tunnel.remotePort, via)];
+    const switcher = el("button", { type: "button", className: "tunnel-toggle", textContent: on ? t("Stop") : t("Start"), onclick: () => toggle(tunnel) });
     switcher.disabled = starting.has(tunnel.id);
     const autoSwitch = el("button", {
       type: "button",
       className: "tunnel-toggle",
-      textContent: "Auto",
-      title: tunnel.auto ? "Starts with Amarre: click to start it by hand only" : "Click to start this tunnel with Amarre",
+      textContent: t("Auto"),
+      title: tunnel.auto ? t("Starts with Amarre: click to start it by hand only") : t("Click to start this tunnel with Amarre"),
       ariaPressed: String(tunnel.auto === true),
       onclick: () => {
         localStorage.setItem(KEY, JSON.stringify(stored().map((each) => (each.id === tunnel.id ? { ...each, auto: !tunnel.auto } : each))));
@@ -183,10 +184,10 @@ export function mountTunnels(
       },
     });
     // Two clicks to delete: the first one asks for confirmation.
-    const remove = iconButton(`Delete the tunnel on port ${listening(tunnel)}`, "trash", async () => {
+    const remove = iconButton(t("Delete the tunnel on port {0}", listening(tunnel)), "trash", async () => {
       if (!remove.classList.contains("confirm")) {
         remove.classList.add("confirm");
-        remove.title = "Click again to delete this tunnel";
+        remove.title = t("Click again to delete this tunnel");
         return;
       }
       await invoke("tunnel_stop", { id: tunnel.id });
@@ -207,7 +208,7 @@ export function mountTunnels(
     const tunnels = stored();
     count.textContent = running.size > 0 ? String(running.size) : "";
     list.className = tunnels.length > 0 ? "host-grid" : "";
-    list.replaceChildren(...(tunnels.length > 0 ? tunnels.map(row) : [el("p", { className: "hint", textContent: "No tunnels yet." })]));
+    list.replaceChildren(...(tunnels.length > 0 ? tunnels.map(row) : [el("p", { className: "hint", textContent: t("No tunnels yet.") })]));
 
     const known = hosts();
     const kept = host.value;
@@ -217,11 +218,11 @@ export function mountTunnels(
   }
 
   root.replaceChildren(
-    el("h2", { textContent: "Tunnels" }),
+    el("h2", { textContent: t("Tunnels") }),
     el("p", {
       className: "hint",
       textContent:
-        "A tunnel forwards a port through a host, like ssh -L, -R and -D. It stays open until stopped or until Amarre closes; marked Auto, it starts again with Amarre.",
+        t("A tunnel forwards a port through a host, like ssh -L, -R and -D. It stays open until stopped or until Amarre closes; marked Auto, it starts again with Amarre."),
     }),
     message,
     list,
@@ -232,7 +233,7 @@ export function mountTunnels(
   listen<{ running: string[]; lost: string | null }>("tunnels", ({ payload }) => {
     running = new Set(payload.running);
     const lost = stored().find((each) => each.id === payload.lost);
-    if (lost) message.textContent = `Port ${listening(lost)}: connection lost, tunnel stopped.`;
+    if (lost) message.textContent = t("Port {0}: connection lost, tunnel stopped.", listening(lost));
     render();
   });
   // Another window added or deleted a tunnel.

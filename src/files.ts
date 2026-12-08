@@ -5,6 +5,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem } from "./dom";
+import { t } from "./i18n";
 
 type FsRef = { kind: "local" } | { kind: "remote"; id: number };
 
@@ -107,10 +108,10 @@ const date = (seconds: number | null) =>
 
 type SortKey = "name" | "size" | "modified" | "mode";
 const COLUMNS: [string, SortKey][] = [
-  ["Name", "name"],
-  ["Size", "size"],
-  ["Modified", "modified"],
-  ["Permissions", "mode"],
+  [t("Name"), "name"],
+  [t("Size"), "size"],
+  [t("Modified"), "modified"],
+  [t("Permissions"), "mode"],
 ];
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -154,7 +155,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     heads.forEach((head, index) => (head.ariaSort = COLUMNS[index][1] !== sort.key ? "none" : sort.down ? "descending" : "ascending"));
   }
 
-  const pathInput = el("input", { className: "files-path", ariaLabel: "Path", spellcheck: false });
+  const pathInput = el("input", { className: "files-path", ariaLabel: t("Path"), spellcheck: false });
   const message = el("p", { className: "files-message", role: "status" });
   const rows = el("tbody");
   const list = el(
@@ -167,23 +168,23 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       rows,
     ),
   );
-  const target = el("select", { ariaLabel: "Destination pane" });
+  const target = el("select", { ariaLabel: t("Destination pane") });
   const onConflict = el(
     "select",
-    { ariaLabel: "If the file already exists" },
-    el("option", { value: "overwrite", textContent: "Existing: overwrite" }),
-    el("option", { value: "skip", textContent: "Existing: keep" }),
-    el("option", { value: "newer", textContent: "Existing: overwrite if older" }),
+    { ariaLabel: t("If the file already exists") },
+    el("option", { value: "overwrite", textContent: t("Existing: overwrite") }),
+    el("option", { value: "skip", textContent: t("Existing: keep") }),
+    el("option", { value: "newer", textContent: t("Existing: overwrite if older") }),
   );
   const symlinks = el(
     "select",
-    { ariaLabel: "Symbolic links" },
-    el("option", { value: "recreate", textContent: "Links: recreate" }),
-    el("option", { value: "follow", textContent: "Links: copy contents" }),
-    el("option", { value: "skip", textContent: "Links: skip" }),
+    { ariaLabel: t("Symbolic links") },
+    el("option", { value: "recreate", textContent: t("Links: recreate") }),
+    el("option", { value: "follow", textContent: t("Links: copy contents") }),
+    el("option", { value: "skip", textContent: t("Links: skip") }),
   );
-  const sendButton = el("button", { type: "button", className: "primary", textContent: "Transfer", onclick: () => send() });
-  const cancelButton = el("button", { type: "button", textContent: "Cancel", hidden: true, onclick: () => invoke("transfer_cancel", { job }) });
+  const sendButton = el("button", { type: "button", className: "primary", textContent: t("Transfer"), onclick: () => send() });
+  const cancelButton = el("button", { type: "button", textContent: t("Cancel"), hidden: true, onclick: () => invoke("transfer_cancel", { job }) });
   const progress = el("span", { className: "files-progress", role: "status" });
   const report = el("div", { className: "files-report", hidden: true });
 
@@ -192,8 +193,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     self.onclick = () => run(self);
     return self;
   };
-  const removeButton = button("Delete", () => remove());
-  const remoteOnly = [button("Permissions", chmod)];
+  const removeButton = button(t("Delete"), () => remove());
+  const remoteOnly = [button(t("Permissions"), chmod)];
   for (const node of remoteOnly) node.hidden = local;
 
   const root = el(
@@ -202,12 +203,12 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     el(
       "div",
       { className: "files-bar" },
-      iconButton("Parent folder", "up", () => load(parentOf(view.path))),
+      iconButton(t("Parent folder"), "up", () => load(parentOf(view.path))),
       pathInput,
-      iconButton("Refresh", "refresh", () => load(view.path)),
-      button("New file", makeFile),
-      button("New folder", makeDir),
-      button("Rename", rename),
+      iconButton(t("Refresh"), "refresh", () => load(view.path)),
+      button(t("New file"), makeFile),
+      button(t("New folder"), makeDir),
+      button(t("Rename"), rename),
       ...remoteOnly,
       removeButton,
     ),
@@ -220,7 +221,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
 
   const view: View = {
     root,
-    label: options.host?.name ?? "Local files",
+    label: options.host?.name ?? t("Local files"),
     fs: null,
     path: "",
     join: (name) => (view.path === "" || view.path.endsWith(separator) ? view.path + name : view.path + separator + name),
@@ -246,8 +247,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   function syncTargets(): void {
     const choices = others();
     const kept = target.selectedIndex;
-    target.replaceChildren(...choices.map((other) => el("option", { textContent: `To ${other.label}: ${other.path || "drives"}` })));
-    if (choices.length === 0) target.append(el("option", { textContent: "No other file pane" }));
+    target.replaceChildren(...choices.map((other) => el("option", { textContent: t("To {0}: {1}", other.label, other.path || t("drives")) })));
+    if (choices.length === 0) target.append(el("option", { textContent: t("No other file pane") }));
     target.selectedIndex = Math.min(Math.max(kept, 0), Math.max(choices.length - 1, 0));
     sendButton.disabled = choices.length === 0 || job !== null;
   }
@@ -265,7 +266,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
           "tr",
           { ariaSelected: String(selected.has(entry.name)) },
           el("td", { className: "files-name" }, icon(entry.kind === "dir" ? "folder" : entry.kind === "symlink" ? "link" : "file"), entry.name),
-          el("td", { textContent: entry.kind === "file" ? size(entry.size) : sizes.has(entry.name) ? size(sizes.get(entry.name)!) : entry.kind === "dir" ? "folder" : "link" }),
+          el("td", { textContent: entry.kind === "file" ? size(entry.size) : sizes.has(entry.name) ? size(sizes.get(entry.name)!) : entry.kind === "dir" ? t("folder") : t("link") }),
           el("td", { textContent: date(entry.modified) }),
           el("td", { className: "files-mode" }, ...(entry.mode === null ? [] : [el("span", { textContent: symbolic(entry.mode, entry.kind) }), ` ${entry.mode.toString(8).padStart(3, "0")}`])),
         );
@@ -289,7 +290,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
             anchor = index;
             dragged = { from: view, send: (to) => send(to), out: dragOut };
           }
-          removeButton.textContent = "Delete";
+          removeButton.textContent = t("Delete");
           for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
         });
         // A link opens like a folder; if it leads to a file, the server will say so.
@@ -308,12 +309,12 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       order();
       view.path = path;
       selected.clear();
-      message.textContent = entries.length === 0 ? "Empty folder" : "";
+      message.textContent = entries.length === 0 ? t("Empty folder") : "";
     } catch (error) {
       message.textContent = String(error);
     }
     pathInput.value = view.path;
-    removeButton.textContent = "Delete";
+    removeButton.textContent = t("Delete");
     renderRows();
     syncAllTargets();
   }
@@ -322,11 +323,11 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
    * Asks for a value in a small panel: beside the context menu `anchor` is a line of, or under the button `anchor`.
    * Null when the user gives up. `initial` null: no field, a plain confirmation.
    */
-  function ask(anchor: HTMLElement, label: string, initial: string | null, confirm = "OK"): Promise<string | null> {
+  function ask(anchor: HTMLElement, label: string, initial: string | null, confirm = t("OK")): Promise<string | null> {
     return new Promise((resolve) => {
       const input = el("input", { spellcheck: false, value: initial ?? "", hidden: initial === null });
-      const ok = el("button", { type: "submit", className: confirm === "OK" ? "primary" : "danger", textContent: confirm });
-      const cancel = el("button", { type: "button", textContent: "Cancel" });
+      const ok = el("button", { type: "submit", className: confirm === t("OK") ? "primary" : "danger", textContent: confirm });
+      const cancel = el("button", { type: "button", textContent: t("Cancel") });
       const form = el("form", { className: "files-ask" }, el("label", {}, el("span", { textContent: label }), input), el("div", { className: "row" }, ok, cancel));
       const close = flyout(anchor, form, () => resolve(null));
       form.onsubmit = (event) => {
@@ -351,12 +352,12 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   }
 
   async function makeDir(anchor: HTMLElement): Promise<void> {
-    const name = await ask(anchor, "Folder name", "");
+    const name = await ask(anchor, t("Folder name"), "");
     if (name) await act(() => invoke("fs_mkdir", { fs: view.fs, path: view.join(name) }));
   }
 
   async function makeFile(anchor: HTMLElement): Promise<void> {
-    const name = await ask(anchor, "File name", "");
+    const name = await ask(anchor, t("File name"), "");
     if (name) await act(() => invoke("fs_mkfile", { fs: view.fs, path: view.join(name) }));
   }
 
@@ -371,30 +372,30 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     }
     if (!entry) selected.clear();
     for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
-    removeButton.textContent = "Delete";
+    removeButton.textContent = t("Delete");
     const count = selected.size;
     const items: MenuItem[] = [];
-    if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
-    if (entry?.kind === "file" && count === 1) items.push(["Edit", () => edit(entry.name)]);
-    if (count === 1) items.push(["Rename", rename, { stays: true }]);
+    if (entry && entry.kind !== "file" && count === 1) items.push([t("Open"), () => load(view.join(entry.name))]);
+    if (entry?.kind === "file" && count === 1) items.push([t("Edit"), () => edit(entry.name)]);
+    if (count === 1) items.push([t("Rename"), rename, { stays: true }]);
     if (count > 0) {
       const pick = (cut: boolean) => () => (clipboard = { fs: view.fs!, host: options.host?.id ?? null, paths: [...selected].map((each) => view.join(each)), cut });
-      items.push(["Copy", pick(false)], ["Cut", pick(true)]);
+      items.push([t("Copy"), pick(false)], [t("Cut"), pick(true)]);
     }
-    if (clipboard) items.push(["Paste", paste]);
-    if (entry?.kind === "dir" && count === 1) items.push(["Calculate size", () => measure(entry.name)]);
+    if (clipboard) items.push([t("Paste"), paste]);
+    if (entry?.kind === "dir" && count === 1) items.push([t("Calculate size"), () => measure(entry.name)]);
     if (count > 0) {
-      if (!local) items.push(["Permissions", chmod, { stays: true }]);
+      if (!local) items.push([t("Permissions"), chmod, { stays: true }]);
       items.push([
-        count === 1 ? "Delete" : `Delete ${count} items`,
+        count === 1 ? t("Delete") : t("Delete {0} items", count),
         async (item) => {
-          const question = count === 1 ? `Delete ${[...selected][0]}?` : `Delete ${count} items?`;
-          if ((await ask(item, question, null, "Delete")) !== null) await removeNow();
+          const question = count === 1 ? t("Delete {0}?", [...selected][0]) : t("Delete {0} items?", count);
+          if ((await ask(item, question, null, t("Delete"))) !== null) await removeNow();
         },
         { stays: true, danger: true },
       ]);
     }
-    items.push(["New file", makeFile, { stays: true }], ["New folder", makeDir, { stays: true }], ["Refresh", () => load(view.path)]);
+    items.push([t("New file"), makeFile, { stays: true }], [t("New folder"), makeDir, { stays: true }], [t("Refresh"), () => load(view.path)]);
     contextMenu(event, items);
   });
 
@@ -412,8 +413,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     try {
       if (!local) {
         const folder = await invoke<string>("drag_folder");
-        const there: View = { ...view, root: el("div"), label: "the drop", fs: { kind: "local" }, path: folder, join: (name) => `${folder}\\${name}` };
-        message.textContent = "Downloading for the drop: keep the button down";
+        const there: View = { ...view, root: el("div"), label: t("the drop"), fs: { kind: "local" }, path: folder, join: (name) => `${folder}\\${name}` };
+        message.textContent = t("Downloading for the drop: keep the button down");
         await send(
           there,
           names.map((name) => [view.join(name), there.join(name)]),
@@ -422,7 +423,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       }
       const held = dragged !== null;
       const taken = held && (await invoke<boolean>("drag_out", { paths }));
-      message.textContent = taken ? "" : local ? "Nothing dropped: the button was released" : "Nothing dropped: the button was released before the download ended. Hold it until the files follow the pointer, or use Transfer.";
+      message.textContent = taken ? "" : local ? t("Nothing dropped: the button was released") : t("Nothing dropped: the button was released before the download ended. Hold it until the files follow the pointer, or use Transfer.");
     } catch (error) {
       message.textContent = String(error);
     }
@@ -442,7 +443,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const here = (options.host?.id ?? null) === clip.host;
     const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop()!;
     if (clip.cut) {
-      if (!here) return void (message.textContent = "Cut and paste stays on one machine: use Copy, or Transfer");
+      if (!here) return void (message.textContent = t("Cut and paste stays on one machine: use Copy, or Transfer"));
       clipboard = null;
       return act(async () => {
         for (const from of clip.paths) if (view.join(base(from)) !== from) await invoke("fs_rename", { fs: view.fs, from, to: view.join(base(from)) });
@@ -460,7 +461,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       }
       return [from, view.join(name)];
     });
-    if (here && pairs.some(([from, to]) => to.startsWith(from + separator))) return void (message.textContent = "A folder cannot be copied into itself");
+    if (here && pairs.some(([from, to]) => to.startsWith(from + separator))) return void (message.textContent = t("A folder cannot be copied into itself"));
     // On the same machine, through this pane's own connection: the pane the copy came from may be closed by now.
     await send(view, pairs, here ? view.fs : clip.fs);
   }
@@ -484,20 +485,20 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     let { modified } = opened;
     let overwrite = false;
     let discard = false;
-    const area = el("textarea", { className: "editor-text", spellcheck: false, ariaLabel: `Content of ${name}`, value: opened.content });
+    const area = el("textarea", { className: "editor-text", spellcheck: false, ariaLabel: t("Content of {0}", name), value: opened.content });
     let saved = area.value;
     const note = el("p", { className: "editor-note", role: "status" });
     const save = async () => {
-      note.textContent = "Saving";
+      note.textContent = t("Saving");
       try {
         const content = windowsLines ? area.value.replace(/\n/g, "\r\n") : area.value;
         const typed = area.value;
         const result = await invoke<{ conflict: boolean; modified: number | null }>("fs_write_text", { fs, path, content, modified, force: overwrite });
         overwrite = result.conflict;
-        if (result.conflict) return void (note.textContent = "This file changed on disk since it was opened. Save again to overwrite it.");
+        if (result.conflict) return void (note.textContent = t("This file changed on disk since it was opened. Save again to overwrite it."));
         modified = result.modified;
         saved = typed;
-        note.textContent = "Saved";
+        note.textContent = t("Saved");
         if (view.fs === fs && view.join(name) === path) load(view.path);
       } catch (error) {
         note.textContent = String(error);
@@ -506,7 +507,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const close = () => {
       if (area.value !== saved && !discard) {
         discard = true;
-        return void (note.textContent = "Unsaved changes. Close again to discard them.");
+        return void (note.textContent = t("Unsaved changes. Close again to discard them."));
       }
       dialog.remove();
     };
@@ -530,7 +531,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       { className: "editor" },
       el("h2", { textContent: `${view.label}: ${path}` }),
       area,
-      el("div", { className: "row" }, note, el("button", { type: "button", className: "primary", textContent: "Save", title: "Ctrl+S", onclick: save }), el("button", { type: "button", textContent: "Close", onclick: close })),
+      el("div", { className: "row" }, note, el("button", { type: "button", className: "primary", textContent: t("Save"), title: "Ctrl+S", onclick: save }), el("button", { type: "button", textContent: t("Close"), onclick: close })),
     );
     // Escape goes through the same question about unsaved text.
     dialog.addEventListener("cancel", (event) => {
@@ -546,12 +547,12 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   /** Adds up a folder: the total replaces "folder" in its row until the list is loaded again. */
   async function measure(name: string): Promise<void> {
     const from = view.path;
-    message.textContent = `Calculating the size of ${name}`;
+    message.textContent = t("Calculating the size of {0}", name);
     try {
       const [bytes, files] = await invoke<[number, number]>("fs_size", { fs: view.fs, path: view.join(name) });
       if (view.path !== from) return;
       sizes.set(name, bytes);
-      message.textContent = `${name}: ${plural(files, "file", "files")}, ${size(bytes)}`;
+      message.textContent = `${name}: ${plural(files, t("file"), t("files"))}, ${size(bytes)}`;
       order();
       renderRows();
     } catch (error) {
@@ -560,18 +561,18 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   }
 
   async function rename(anchor: HTMLElement): Promise<void> {
-    if (selected.size !== 1) return void (message.textContent = "Select a single item to rename");
+    if (selected.size !== 1) return void (message.textContent = t("Select a single item to rename"));
     const [from] = selected;
-    const name = await ask(anchor, "New name", from);
+    const name = await ask(anchor, t("New name"), from);
     if (name && name !== from) await act(() => invoke("fs_rename", { fs: view.fs, from: view.join(from), to: view.join(name) }));
   }
 
   async function chmod(anchor: HTMLElement): Promise<void> {
-    if (selected.size === 0) return void (message.textContent = "Select at least one item");
+    if (selected.size === 0) return void (message.textContent = t("Select at least one item"));
     const current = entries.find((entry) => selected.has(entry.name))?.mode ?? 0o644;
-    const typed = await ask(anchor, "Octal permissions (e.g. 644, 755)", current.toString(8));
+    const typed = await ask(anchor, t("Octal permissions (e.g. 644, 755)"), current.toString(8));
     if (typed === null) return;
-    if (!/^[0-7]{3,4}$/.test(typed)) return void (message.textContent = "Invalid permissions: 3 or 4 digits from 0 to 7");
+    if (!/^[0-7]{3,4}$/.test(typed)) return void (message.textContent = t("Invalid permissions: 3 or 4 digits from 0 to 7"));
     const names = [...selected];
     await act(async () => {
       for (const name of names) await invoke("fs_chmod", { fs: view.fs, path: view.join(name), mode: parseInt(typed, 8) });
@@ -587,9 +588,9 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
 
   // The Delete button of the bar takes two clicks: the first asks for confirmation.
   async function remove(): Promise<void> {
-    if (selected.size === 0) return void (message.textContent = "Select at least one item");
-    if (removeButton.textContent === "Delete") {
-      removeButton.textContent = `Confirm (${selected.size})`;
+    if (selected.size === 0) return void (message.textContent = t("Select at least one item"));
+    if (removeButton.textContent === t("Delete")) {
+      removeButton.textContent = t("Confirm ({0})", selected.size);
       return;
     }
     await removeNow();
@@ -598,17 +599,17 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   function showReport(result: Report, to: View, source: FsRef): void {
     const failures = result.failed.length;
     const parts = [
-      plural(result.copied, "file copied", "files copied"),
-      ...(result.kept ? [plural(result.kept, "kept", "kept")] : []),
-      ...(result.links.length ? [plural(result.links.length, "link recreated", "links recreated")] : []),
-      ...(result.ignored.length ? [plural(result.ignored.length, "link skipped", "links skipped")] : []),
-      ...(failures ? [plural(failures, "failure", "failures")] : []),
+      plural(result.copied, t("file copied"), t("files copied")),
+      ...(result.kept ? [plural(result.kept, t("kept"), t("kept"))] : []),
+      ...(result.links.length ? [plural(result.links.length, t("link recreated"), t("links recreated"))] : []),
+      ...(result.ignored.length ? [plural(result.ignored.length, t("link skipped"), t("links skipped"))] : []),
+      ...(failures ? [plural(failures, t("failure"), t("failures"))] : []),
     ];
     const line = (className: string, path: string, detail: string) =>
       el("li", { className }, el("strong", { textContent: path }), ` ${detail}`);
     retry = failures ? { to, source, pairs: result.failed.map((failure) => [failure.source, failure.destination]) } : null;
     report.replaceChildren(
-      el("p", { textContent: `${result.cancelled ? "Cancelled" : "Done"}: ${parts.join(", ")}.` }),
+      el("p", { textContent: `${result.cancelled ? t("Cancelled") : t("Done")}: ${parts.join(", ")}.` }),
       el(
         "ul",
         {},
@@ -619,8 +620,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       el(
         "div",
         { className: "row" },
-        ...(retry ? [el("button", { type: "button", textContent: "Retry failures", onclick: () => send(retry!.to, retry!.pairs, retry!.source) })] : []),
-        el("button", { type: "button", textContent: "Close report", onclick: () => (report.hidden = true) }),
+        ...(retry ? [el("button", { type: "button", textContent: t("Retry failures"), onclick: () => send(retry!.to, retry!.pairs, retry!.source) })] : []),
+        el("button", { type: "button", textContent: t("Close report"), onclick: () => (report.hidden = true) }),
       ),
     );
     report.hidden = false;
@@ -630,19 +631,19 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   async function send(to: View | undefined = others()[target.selectedIndex], pairs?: [string, string][], source: FsRef | null = view.fs): Promise<void> {
     if (job !== null || source === null || !to?.fs) return;
     pairs ??= [...selected].map((name) => [view.join(name), to.join(name)]);
-    if (pairs.length === 0) return void (message.textContent = "Select what to transfer");
-    if (to.path === "" && to.fs.kind === "local") return void (message.textContent = "Pick a destination folder, not the drive list");
+    if (pairs.length === 0) return void (message.textContent = t("Select what to transfer"));
+    if (to.path === "" && to.fs.kind === "local") return void (message.textContent = t("Pick a destination folder, not the drive list"));
 
     job = nextJob++;
     cancelButton.hidden = false;
     report.hidden = true;
     message.textContent = "";
-    progress.textContent = "Preparing";
+    progress.textContent = t("Preparing");
     syncTargets();
     const onProgress = new Channel<Progress>();
     onProgress.onmessage = (step) => {
       const share = step.currentSize > 0 ? ` ${Math.round((100 * step.currentBytes) / step.currentSize)} %` : "";
-      progress.textContent = `${plural(step.copied, "file", "files")}, ${size(step.bytes)}: ${step.current.split(/[\\/]/).pop()}${share}`;
+      progress.textContent = `${plural(step.copied, t("file"), t("files"))}, ${size(step.bytes)}: ${step.current.split(/[\\/]/).pop()}${share}`;
     };
     try {
       const options = { onConflict: onConflict.value, symlinks: symlinks.value };
@@ -664,7 +665,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
 
   async function connect(trustFingerprint: string | null = null, answers: string[] = []): Promise<void> {
     options.onState("connecting");
-    message.textContent = "Connecting";
+    message.textContent = t("Connecting");
     try {
       if (options.host === null) {
         view.fs = { kind: "local" };
@@ -687,7 +688,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
         if (more !== null) return connect(null, [...answers, ...more]);
       }
       options.onState("closed");
-      message.replaceChildren(`${options.describe(caught)} `, button("Retry", () => connect()));
+      message.replaceChildren(`${options.describe(caught)} `, button(t("Retry"), () => connect()));
     }
   }
   connect();

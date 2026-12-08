@@ -6,18 +6,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { el, flyout } from "./dom";
+import { languages, t } from "./i18n";
 
 /** The colours a theme sets. The rest of the palette is derived from them in styles.css and in `apply`. */
 const KEYS = [
-  ["chrome", "Title bar"],
-  ["bg", "Background"],
-  ["surface", "Panels"],
-  ["raised", "Raised surfaces"],
-  ["line", "Lines"],
-  ["text", "Text"],
-  ["muted", "Secondary text"],
-  ["accent", "Accent"],
-  ["danger", "Danger"],
+  ["chrome", t("Title bar")],
+  ["bg", t("Background")],
+  ["surface", t("Panels")],
+  ["raised", t("Raised surfaces")],
+  ["line", t("Lines")],
+  ["text", t("Text")],
+  ["muted", t("Secondary text")],
+  ["accent", t("Accent")],
+  ["danger", t("Danger")],
 ] as const;
 type Key = (typeof KEYS)[number][0];
 
@@ -35,11 +36,11 @@ const theme = (id: string, name: string, ...values: string[]): Theme => ({
 
 // Same order as KEYS.
 const BUILT_IN: Theme[] = [
-  theme("slate", "Slate", "#141729", "#1d2033", "#282b3d", "#3e4257", "#34384c", "#ffffff", "#9da0b5", "#1a73b8", "#ff6b7d"),
-  theme("midnight", "Midnight", "#08090c", "#0e1014", "#16191f", "#262b34", "#20242c", "#f2f4f7", "#8b93a1", "#2f81f7", "#ff7b72"),
-  theme("forest", "Forest", "#0f1a17", "#15231f", "#1d2f2a", "#2c443d", "#263b35", "#f1f7f4", "#93ada4", "#1f9d6b", "#ff7a7a"),
-  theme("plum", "Plum", "#1a1424", "#221a2e", "#2d233b", "#443656", "#382c48", "#faf7ff", "#a99fbb", "#8e5bd6", "#ff6f91"),
-  theme("paper", "Paper", "#dfe2e8", "#f6f7f9", "#ebedf1", "#d5d9e0", "#cfd3da", "#161a22", "#5a6272", "#1565c0", "#c62828"),
+  theme("slate", t("Slate"), "#141729", "#1d2033", "#282b3d", "#3e4257", "#34384c", "#ffffff", "#9da0b5", "#1a73b8", "#ff6b7d"),
+  theme("midnight", t("Midnight"), "#08090c", "#0e1014", "#16191f", "#262b34", "#20242c", "#f2f4f7", "#8b93a1", "#2f81f7", "#ff7b72"),
+  theme("forest", t("Forest"), "#0f1a17", "#15231f", "#1d2f2a", "#2c443d", "#263b35", "#f1f7f4", "#93ada4", "#1f9d6b", "#ff7a7a"),
+  theme("plum", t("Plum"), "#1a1424", "#221a2e", "#2d233b", "#443656", "#382c48", "#faf7ff", "#a99fbb", "#8e5bd6", "#ff6f91"),
+  theme("paper", t("Paper"), "#dfe2e8", "#f6f7f9", "#ebedf1", "#d5d9e0", "#cfd3da", "#161a22", "#5a6272", "#1565c0", "#c62828"),
 ];
 const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 // Monospace fonts shipped with Windows.
@@ -61,13 +62,13 @@ const LIGHT_ANSI = ansi(
 const STORE = "amarre.settings";
 // Handled in main.ts (and the terminal search in its key handler).
 const SHORTCUTS = [
-  ["Ctrl+Shift+T", "New tab: back to the hosts, search focused"],
-  ["Ctrl+Tab", "Next tab"],
-  ["Ctrl+Shift+Tab", "Previous tab"],
-  ["Ctrl+Shift+D", "Split the pane to the right"],
-  ["Ctrl+Shift+E", "Split the pane down"],
-  ["Ctrl+Shift+W", "Close the pane (the tab, when it is the last one)"],
-  ["Ctrl+Shift+F", "Find in the terminal"],
+  ["Ctrl+Shift+T", t("New tab: back to the hosts, search focused")],
+  ["Ctrl+Tab", t("Next tab")],
+  ["Ctrl+Shift+Tab", t("Previous tab")],
+  ["Ctrl+Shift+D", t("Split the pane to the right")],
+  ["Ctrl+Shift+E", t("Split the pane down")],
+  ["Ctrl+Shift+W", t("Close the pane (the tab, when it is the last one)")],
+  ["Ctrl+Shift+F", t("Find in the terminal")],
 ];
 
 interface Settings {
@@ -77,10 +78,12 @@ interface Settings {
   terminal: { font: string; size: number; scrollback: number; reconnect: boolean };
   /** Look for a newer release when the app starts. */
   updates: boolean;
+  /** Code of the interface language (see i18n.ts, which reads it when the window opens). */
+  language: string;
 }
 
 function read(): Settings {
-  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, terminal: { font: FONTS[0], size: 14, scrollback: 1000, reconnect: true }, updates: true };
+  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, terminal: { font: FONTS[0], size: 14, scrollback: 1000, reconnect: true }, updates: true, language: "en" };
   try {
     const stored = JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Settings>;
     return { ...defaults, ...stored, terminal: { ...defaults.terminal, ...stored.terminal } };
@@ -241,14 +244,14 @@ function toHex(hue: number, saturation: number, value: number): string {
 function colourPicker(swatch: HTMLButtonElement, pick: (hex: string) => void, onClose: () => void): void {
   let [hue, saturation, value] = toHsv(swatch.value);
   const thumb = el("span", { className: "picker-thumb" });
-  const area = el("div", { className: "picker-area", tabIndex: 0, role: "slider", ariaLabel: "Saturation and brightness" }, thumb);
-  const slider = el("input", { type: "range", className: "picker-hue", min: "0", max: "359", ariaLabel: "Hue" });
-  const code = el("input", { className: "picker-hex", spellcheck: false, maxLength: 7, ariaLabel: "Hex colour" });
+  const area = el("div", { className: "picker-area", tabIndex: 0, role: "slider", ariaLabel: t("Saturation and brightness") }, thumb);
+  const slider = el("input", { type: "range", className: "picker-hue", min: "0", max: "359", ariaLabel: t("Hue") });
+  const code = el("input", { className: "picker-hex", spellcheck: false, maxLength: 7, ariaLabel: t("Hex colour") });
   const show = (source?: HTMLElement) => {
     area.style.setProperty("--hue", String(hue));
     thumb.style.left = `${saturation * 100}%`;
     thumb.style.top = `${(1 - value) * 100}%`;
-    area.ariaValueText = `Saturation ${Math.round(saturation * 100)} %, brightness ${Math.round(value * 100)} %`;
+    area.ariaValueText = t("Saturation {0} %, brightness {1} %", Math.round(saturation * 100), Math.round(value * 100));
     if (source !== slider) slider.value = String(Math.round(hue));
     if (source !== code) code.value = toHex(hue, saturation, value);
     if (source) pick(source === code ? code.value.toLowerCase() : toHex(hue, saturation, value));
@@ -291,7 +294,7 @@ function colourPicker(swatch: HTMLButtonElement, pick: (hex: string) => void, on
 }
 
 function editor(edited: Theme): HTMLElement {
-  const name = el("input", { value: edited.name, maxLength: 30, ariaLabel: "Theme name" });
+  const name = el("input", { value: edited.name, maxLength: 30, ariaLabel: t("Theme name") });
   name.addEventListener("change", () => {
     edited.name = name.value.trim() || edited.name;
     save();
@@ -307,7 +310,7 @@ function editor(edited: Theme): HTMLElement {
       el("button", {
         type: "button",
         className: "danger",
-        textContent: "Delete theme",
+        textContent: t("Delete theme"),
         onclick: () => {
           settings.custom = settings.custom.filter((each) => each !== edited);
           settings.theme = BUILT_IN[0].id;
@@ -342,7 +345,7 @@ function render(): void {
   if (!page) return;
   const edited = settings.custom.find((each) => each.id === settings.theme);
   const { terminal } = settings;
-  const fonts = segmented("Font", FONTS, (font) => font, terminal.font, (font) => (terminal.font = font));
+  const fonts = segmented(t("Font"), FONTS, (font) => font, terminal.font, (font) => (terminal.font = font));
   // Each name in its own font.
   for (const [index, button] of [...fonts.children].entries()) (button as HTMLElement).style.fontFamily = `"${FONTS[index]}", monospace`;
   const reconnect = el("input", { type: "checkbox", id: "auto-reconnect", className: "switch", checked: terminal.reconnect });
@@ -351,7 +354,20 @@ function render(): void {
     save();
   });
   page.replaceChildren(
-    el("h2", { textContent: "Theme" }),
+    ...(languages.length > 1
+      ? [
+          el("h2", { textContent: t("Language") }),
+          segmented(
+            t("Language"),
+            languages,
+            (each) => each.name,
+            languages.find((each) => each.code === settings.language) ?? languages[0],
+            (each) => (settings.language = each.code),
+          ),
+          el("p", { className: "hint", textContent: t("The language changes when Amarre restarts.") }),
+        ]
+      : []),
+    el("h2", { textContent: t("Theme") }),
     el(
       "div",
       { className: "theme-grid" },
@@ -359,10 +375,10 @@ function render(): void {
       el("button", {
         type: "button",
         className: "theme-card theme-new",
-        textContent: "New theme",
+        textContent: t("New theme"),
         onclick: () => {
           // Starts as a copy of the theme in use.
-          const made: Theme = { id: `custom-${Date.now()}`, name: `Custom ${settings.custom.length + 1}`, colors: { ...current().colors } };
+          const made: Theme = { id: `custom-${Date.now()}`, name: t("Custom {0}", settings.custom.length + 1), colors: { ...current().colors } };
           settings.custom.push(made);
           settings.theme = made.id;
           save();
@@ -370,18 +386,18 @@ function render(): void {
         },
       }),
     ),
-    ...(edited ? [editor(edited)] : [el("p", { className: "hint", textContent: "New theme copies the theme in use, then every colour can be changed." })]),
-    el("h2", { textContent: "Interface size" }),
-    segmented("Interface size", ZOOMS, (zoom) => `${Math.round(zoom * 100)} %`, settings.zoom, (zoom) => (settings.zoom = zoom)),
-    el("h2", { textContent: "Terminal" }),
-    el("p", { className: "setting-label", textContent: "Font" }),
+    ...(edited ? [editor(edited)] : [el("p", { className: "hint", textContent: t("New theme copies the theme in use, then every colour can be changed.") })]),
+    el("h2", { textContent: t("Interface size") }),
+    segmented(t("Interface size"), ZOOMS, (zoom) => `${Math.round(zoom * 100)} %`, settings.zoom, (zoom) => (settings.zoom = zoom)),
+    el("h2", { textContent: t("Terminal") }),
+    el("p", { className: "setting-label", textContent: t("Font") }),
     fonts,
-    el("p", { className: "setting-label", textContent: "Font size" }),
-    segmented("Font size", SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
-    el("p", { className: "setting-label", textContent: "Scrollback" }),
-    segmented("Scrollback", SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
-    el("label", { className: "switch-row" }, reconnect, "Reconnect automatically when the connection drops"),
-    el("h2", { textContent: "Keyboard shortcuts" }),
+    el("p", { className: "setting-label", textContent: t("Font size") }),
+    segmented(t("Font size"), SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
+    el("p", { className: "setting-label", textContent: t("Scrollback") }),
+    segmented(t("Scrollback"), SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
+    el("label", { className: "switch-row" }, reconnect, t("Reconnect automatically when the connection drops")),
+    el("h2", { textContent: t("Keyboard shortcuts") }),
     el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
     ...updates(),
   );
@@ -398,13 +414,13 @@ let busy = false;
 /** Looks for a newer release. Silent when nothing is found, unless the user asked (`manual`). */
 async function checkUpdates(manual: boolean): Promise<void> {
   busy = true;
-  if (manual) updateStatus = "Checking";
+  if (manual) updateStatus = t("Checking");
   render();
   try {
     found = await invoke<typeof found>("update_check");
-    updateStatus = found ? `Version ${found.version} is available.` : manual ? "Amarre is up to date." : "";
+    updateStatus = found ? t("Version {0} is available.", found.version) : manual ? t("Amarre is up to date.") : "";
   } catch (error) {
-    updateStatus = manual ? `Could not check: ${String(error)}` : "";
+    updateStatus = manual ? t("Could not check: {0}", String(error)) : "";
   }
   busy = false;
   const badge = document.getElementById("update-badge");
@@ -414,12 +430,12 @@ async function checkUpdates(manual: boolean): Promise<void> {
 
 async function installUpdate(): Promise<void> {
   busy = true;
-  updateStatus = "Downloading the update. Amarre restarts when it is installed.";
+  updateStatus = t("Downloading the update. Amarre restarts when it is installed.");
   render();
   try {
     await invoke("update_install");
   } catch (error) {
-    updateStatus = `Update failed: ${String(error)}`;
+    updateStatus = t("Update failed: {0}", String(error));
   }
   busy = false;
   render();
@@ -432,18 +448,18 @@ function updates(): HTMLElement[] {
     save();
   });
   return [
-    el("h2", { textContent: "Updates" }),
-    el("label", { className: "switch-row" }, auto, "Check for updates when Amarre starts"),
+    el("h2", { textContent: t("Updates") }),
+    el("label", { className: "switch-row" }, auto, t("Check for updates when Amarre starts")),
     el(
       "div",
       { className: "row update-row" },
-      el("button", { type: "button", textContent: "Check for updates", disabled: busy, onclick: () => checkUpdates(true) }),
-      ...(found ? [el("button", { type: "button", className: "primary", textContent: "Install and restart", disabled: busy, onclick: installUpdate })] : []),
+      el("button", { type: "button", textContent: t("Check for updates"), disabled: busy, onclick: () => checkUpdates(true) }),
+      ...(found ? [el("button", { type: "button", className: "primary", textContent: t("Install and restart"), disabled: busy, onclick: installUpdate })] : []),
       el("span", { id: "update-status", role: "status", textContent: updateStatus }),
     ),
     el("p", {
       className: "hint",
-      textContent: `${version ? `Amarre ${version}. ` : ""}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Installing closes the open sessions.`,
+      textContent: t("{0}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Installing closes the open sessions.", version ? t("Amarre {0}. ", version) : ""),
     }),
   ];
 }

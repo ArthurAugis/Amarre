@@ -8,6 +8,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
 import { type FilesView, mountFiles } from "./files";
+import { t } from "./i18n";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 import { importTunnels, type Login, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
@@ -129,13 +130,13 @@ function hostRow(host: Host): HTMLElement {
   const sftp = homeMode === "sftp";
   const open = el(
     "button",
-    { type: "button", className: "host-open", title: `${sftp ? "Files" : "Terminal"}: ${address}`, onclick: () => (sftp ? openFiles(host) : openHost(host)) },
+    { type: "button", className: "host-open", title: `${sftp ? t("Files") : t("Terminal")}: ${address}`, onclick: () => (sftp ? openFiles(host) : openHost(host)) },
     tile("host-tile", sftp ? "folder" : "server", host.color),
     el("strong", { textContent: host.name }),
     el("span", { className: "host-target", textContent: `${sftp ? "sftp" : "ssh"}, ${host.user}` }),
   );
   if (sftp) return el("div", { className: "host" }, open);
-  const edit = iconButton(`Edit ${host.name}`, "pencil", () => editHost(host));
+  const edit = iconButton(t("Edit {0}", host.name), "pencil", () => editHost(host));
   edit.classList.add("host-edit");
   return el("div", { className: "host" }, open, edit);
 }
@@ -147,10 +148,10 @@ function localRow(): HTMLElement {
     { className: "host" },
     el(
       "button",
-      { type: "button", className: "host-open", title: "Local disk on the left, a server to pick on the right", onclick: openLocalFiles },
+      { type: "button", className: "host-open", title: t("Local disk on the left, a server to pick on the right"), onclick: openLocalFiles },
       tile("host-tile", "folder", "grey"),
-      el("strong", { textContent: "Local files" }),
-      el("span", { className: "host-target", textContent: "this computer" }),
+      el("strong", { textContent: t("Local files") }),
+      el("span", { className: "host-target", textContent: t("this computer") }),
     ),
   );
 }
@@ -163,7 +164,7 @@ function renderHosts(): void {
   byId("host-count").textContent = hosts.length > 0 ? String(hosts.length) : "";
 
   if (hostsError || (hosts.length > 0 && shown.length === 0)) {
-    hostList.replaceChildren(el("p", { className: "hint", textContent: hostsError || "No results." }));
+    hostList.replaceChildren(el("p", { className: "hint", textContent: hostsError || t("No results.") }));
     return;
   }
   if (hosts.length === 0 && homeMode === "ssh") {
@@ -171,9 +172,9 @@ function renderHosts(): void {
       el(
         "div",
         { className: "blank" },
-        el("strong", { textContent: "No hosts yet" }),
-        el("p", { textContent: "Add your first server, or import the file exported from another machine." }),
-        el("button", { type: "button", textContent: "New host", onclick: () => editHost(null) }),
+        el("strong", { textContent: t("No hosts yet") }),
+        el("p", { textContent: t("Add your first server, or import the file exported from another machine.") }),
+        el("button", { type: "button", textContent: t("New host"), onclick: () => editHost(null) }),
       ),
     );
     return;
@@ -186,10 +187,10 @@ function renderHosts(): void {
   const titled = names.some((name) => name !== "");
   hostList.replaceChildren(
     ...names.flatMap((name) => [
-      el("h2", { textContent: titled ? name || "Ungrouped" : "Hosts" }),
+      el("h2", { textContent: titled ? name || t("Ungrouped") : t("Hosts") }),
       el("div", { className: "host-grid" }, ...groups.get(name)!.map(hostRow)),
     ]),
-    ...(homeMode === "sftp" ? [el("h2", { textContent: "This computer" }), el("div", { className: "host-grid" }, localRow())] : []),
+    ...(homeMode === "sftp" ? [el("h2", { textContent: t("This computer") }), el("div", { className: "host-grid" }, localRow())] : []),
   );
 }
 
@@ -219,12 +220,12 @@ async function refreshKeys(): Promise<void> {
 
 function keyRow(key: KeyInfo): HTMLElement {
   const users = usersOf(key);
-  const kind = key.algorithm ? key.algorithm.replace("ssh-", "") + (key.encrypted ? " with passphrase" : "") : "encrypted";
+  const kind = key.algorithm ? key.algorithm.replace("ssh-", "") + (key.encrypted ? t(" with passphrase") : "") : t("encrypted");
   const names = users.map((host) => host.name).join(", ");
-  const usage = users.length === 0 ? "not assigned" : users.length === 1 ? names : `${users.length} hosts`;
-  const copy = iconButton(`Copy the public key of ${key.name}`, "copy", async () => {
+  const usage = users.length === 0 ? t("not assigned") : users.length === 1 ? names : t("{0} hosts", users.length);
+  const copy = iconButton(t("Copy the public key of {0}", key.name), "copy", async () => {
     await navigator.clipboard.writeText(key.public);
-    copy.title = "Public key copied";
+    copy.title = t("Public key copied");
     copy.classList.add("done");
   });
   copy.classList.add("host-files");
@@ -234,8 +235,8 @@ function keyRow(key: KeyInfo): HTMLElement {
     {
       type: "button",
       className: "icon host-deploy",
-      title: `Authorise ${key.name} on a host`,
-      ariaLabel: `Authorise ${key.name} on a host`,
+      title: t("Authorise {0} on a host", key.name),
+      ariaLabel: t("Authorise {0} on a host", key.name),
       onclick: (event) =>
         contextMenu(
           event,
@@ -244,7 +245,7 @@ function keyRow(key: KeyInfo): HTMLElement {
             async () => {
               try {
                 const added = await withLogin(host.id, (login) => invoke<boolean>("key_deploy", { name: key.name, hostId: host.id, ...login }));
-                keysNote = added ? `${key.name} is now authorised on ${host.name}.` : `${key.name} was already authorised on ${host.name}.`;
+                keysNote = added ? t("{0} is now authorised on {1}.", key.name, host.name) : t("{0} was already authorised on {1}.", key.name, host.name);
               } catch (error) {
                 keysError = `${host.name}: ${describe(error as ConnectError)}`;
               }
@@ -259,10 +260,10 @@ function keyRow(key: KeyInfo): HTMLElement {
   deploy.disabled = key.public === "" || hosts.length === 0;
   copy.disabled = key.public === "";
   // Two clicks to delete: the first one asks for confirmation.
-  const remove = iconButton(`Delete ${key.name}`, "trash", async () => {
+  const remove = iconButton(t("Delete {0}", key.name), "trash", async () => {
     if (!remove.classList.contains("confirm")) {
       remove.classList.add("confirm");
-      remove.title = `Click again to delete ${key.name}`;
+      remove.title = t("Click again to delete {0}", key.name);
       return;
     }
     try {
@@ -303,15 +304,15 @@ function renderKeys(): void {
       el(
         "div",
         { className: "blank" },
-        el("strong", { textContent: "No keys yet" }),
-        el("p", { textContent: "Generate a key, paste one copied from Termius, or import a key file. Then pick it in a host." }),
-        el("button", { type: "button", textContent: "New key", onclick: newKey }),
+        el("strong", { textContent: t("No keys yet") }),
+        el("p", { textContent: t("Generate a key, paste one copied from Termius, or import a key file. Then pick it in a host.") }),
+        el("button", { type: "button", textContent: t("New key"), onclick: newKey }),
       ),
     );
   } else if (shown.length === 0) {
-    nodes.push(el("p", { className: "hint", textContent: "No results." }));
+    nodes.push(el("p", { className: "hint", textContent: t("No results.") }));
   } else {
-    nodes.push(el("h2", { textContent: "Keys" }), el("div", { className: "host-grid" }, ...shown.map(keyRow)));
+    nodes.push(el("h2", { textContent: t("Keys") }), el("div", { className: "host-grid" }, ...shown.map(keyRow)));
   }
   keyList.replaceChildren(...nodes);
 }
@@ -331,7 +332,7 @@ keyKind.addEventListener("change", syncKeyFields);
 byId("new-key").addEventListener("click", newKey);
 
 byId("k-browse").addEventListener("click", async () => {
-  const picked = await open({ multiple: false, title: "Private key file" });
+  const picked = await open({ multiple: false, title: t("Private key file") });
   if (typeof picked !== "string") return;
   byId<HTMLInputElement>("k-path").value = picked;
   const name = byId<HTMLInputElement>("k-name");
@@ -344,7 +345,7 @@ byId("key-form").addEventListener("submit", async (event) => {
   const name = byId<HTMLInputElement>("k-name").value.trim();
   try {
     const passphrase = byId<HTMLInputElement>("k-pass").value;
-    if (keyKind.value === "generate" && passphrase !== byId<HTMLInputElement>("k-pass2").value) throw "The two passphrases differ";
+    if (keyKind.value === "generate" && passphrase !== byId<HTMLInputElement>("k-pass2").value) throw t("The two passphrases differ");
     if (keyKind.value === "generate") await invoke("key_generate", { name, passphrase });
     else if (keyKind.value === "paste") await invoke("key_add", { name, text: byId<HTMLTextAreaElement>("k-text").value });
     else await invoke("key_add", { name, path: byId<HTMLInputElement>("k-path").value.trim() });
@@ -366,7 +367,7 @@ function showSection(section: Section): void {
   byId("tunnels").hidden = section !== "tunnels";
   byId("home-bar").hidden = section === "settings" || section === "tunnels";
   for (const each of SECTIONS) byId(`nav-${each}`).toggleAttribute("aria-current", each === section);
-  search.placeholder = onKeys ? "Search keys" : "Search hosts, addresses, groups";
+  search.placeholder = onKeys ? t("Search keys") : t("Search hosts, addresses, groups");
   search.value = "";
   renderHosts();
   renderKeys();
@@ -381,7 +382,7 @@ const menuToggle = byId("menu-toggle");
 function showSidebar(shown: boolean): void {
   sidebar.hidden = !shown;
   menuToggle.ariaExpanded = String(shown);
-  menuToggle.ariaLabel = shown ? "Hide sidebar" : "Show sidebar";
+  menuToggle.ariaLabel = shown ? t("Hide sidebar") : t("Show sidebar");
   localStorage.setItem("amarre.sidebar", shown ? "shown" : "hidden");
 }
 menuToggle.addEventListener("click", () => showSidebar(sidebar.hidden !== false));
@@ -433,7 +434,7 @@ function editHost(host: Host | null): void {
   editing = host;
   copied = null;
   field.startup.value = host?.startup ?? "";
-  byId("host-title").textContent = host ? `Edit ${host.name}` : "New host";
+  byId("host-title").textContent = host ? t("Edit {0}", host.name) : t("New host");
   field.name.value = host?.name ?? "";
   field.address.value = host?.address ?? "";
   field.port.value = String(host?.port ?? 22);
@@ -442,7 +443,7 @@ function editHost(host: Host | null): void {
   const colors = [...hostForm.querySelectorAll<HTMLInputElement>("[name=f-color]")];
   (colors.find((radio) => radio.value === host?.color) ?? colors[0]).checked = true;
   field.jump.replaceChildren(
-    el("option", { value: "", textContent: "None: direct connection" }),
+    el("option", { value: "", textContent: t("None: direct connection") }),
     ...hosts.filter((known) => known.id !== host?.id).map((known) => el("option", { value: known.id, textContent: known.name })),
   );
   field.jump.value = hosts.some((known) => known.id === host?.jump) ? host!.jump! : "";
@@ -450,7 +451,7 @@ function editHost(host: Host | null): void {
   const path = host?.auth.kind === "key" ? host.auth.path : "";
   field.key.replaceChildren(
     ...keys.map((key) => el("option", { value: key.path, textContent: key.name })),
-    el("option", { value: "", textContent: "Other file..." }),
+    el("option", { value: "", textContent: t("Other file...") }),
   );
   const stored = keys.some((key) => key.path === path);
   // Without a key yet, the first one of the keychain is proposed; a key kept elsewhere stays as a file.
@@ -458,13 +459,13 @@ function editHost(host: Host | null): void {
   field.keyPath.value = stored ? "" : path;
   field.password.value = "";
   field.passphrase.value = "";
-  field.password.placeholder = host?.auth.kind === "password" ? "unchanged if empty" : "";
-  field.passphrase.placeholder = host?.auth.kind === "key" ? "unchanged if empty" : "if the key has one";
+  field.password.placeholder = host?.auth.kind === "password" ? t("unchanged if empty") : "";
+  field.passphrase.placeholder = host?.auth.kind === "key" ? t("unchanged if empty") : t("if the key has one");
   byId("groups").replaceChildren(
     ...[...new Set(hosts.map((known) => known.group).filter(Boolean))].map((group) => el("option", { value: group })),
   );
   deleteButton.hidden = duplicateButton.hidden = host === null;
-  deleteButton.textContent = "Delete";
+  deleteButton.textContent = t("Delete");
   formError.textContent = "";
   syncAuthFields();
   hostDialog.showModal();
@@ -481,7 +482,7 @@ hostForm.addEventListener("submit", async (event) => {
   const model = editing ?? copied;
   const kindChanged = model !== null && model.auth.kind !== kind;
   if (kind === "password" && secretField.value === "" && (model === null || kindChanged)) {
-    formError.textContent = "Password required";
+    formError.textContent = t("Password required");
     return;
   }
   // Empty field: secret unchanged, unless the authentication type changes (the old one is then erased).
@@ -512,18 +513,18 @@ hostForm.addEventListener("submit", async (event) => {
 duplicateButton.addEventListener("click", () => {
   copied = editing;
   editing = null;
-  byId("host-title").textContent = "New host";
+  byId("host-title").textContent = t("New host");
   field.name.value = `${field.name.value} copy`;
   deleteButton.hidden = duplicateButton.hidden = true;
-  for (const secret of [field.password, field.passphrase]) if (secret.placeholder === "unchanged if empty") secret.placeholder = "same as the copied host if empty";
+  for (const secret of [field.password, field.passphrase]) if (secret.placeholder === t("unchanged if empty")) secret.placeholder = t("same as the copied host if empty");
   field.name.select();
 });
 
 // Two clicks to delete: the first one asks for confirmation.
 deleteButton.addEventListener("click", async () => {
   if (editing === null) return;
-  if (deleteButton.textContent === "Delete") {
-    deleteButton.textContent = "Confirm deletion";
+  if (deleteButton.textContent === t("Delete")) {
+    deleteButton.textContent = t("Confirm deletion");
     return;
   }
   try {
@@ -536,7 +537,7 @@ deleteButton.addEventListener("click", async () => {
 });
 
 byId("browse").addEventListener("click", async () => {
-  const picked = await open({ multiple: false, title: "Private key file" });
+  const picked = await open({ multiple: false, title: t("Private key file") });
   if (typeof picked === "string") field.keyPath.value = picked;
 });
 
@@ -551,7 +552,7 @@ search.addEventListener("input", () => {
 // ------------------------------------------------------ import and export
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-const AMARRE_FILES = [{ name: "Amarre export", extensions: ["amarre", "json"] }];
+const AMARRE_FILES = [{ name: t("Amarre export"), extensions: ["amarre", "json"] }];
 
 const exportDialog = byId<HTMLDialogElement>("export-dialog");
 const exportMessage = byId("export-message");
@@ -578,9 +579,9 @@ exportKind.addEventListener("change", syncExportFields);
 byId("x-browse").addEventListener("click", async () => {
   const full = exportKind.value === "full";
   const picked = await save({
-    title: "Export file",
+    title: t("Export file"),
     defaultPath: full ? "hosts.amarre" : "hosts.json",
-    filters: [{ name: "Amarre export", extensions: [full ? "amarre" : "json"] }],
+    filters: [{ name: t("Amarre export"), extensions: [full ? "amarre" : "json"] }],
   });
   if (picked) exportPath.value = picked;
 });
@@ -590,22 +591,22 @@ byId("export-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const full = exportKind.value === "full";
   const passphrase = byId<HTMLInputElement>("x-passphrase").value;
-  if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, "The two passphrases differ");
-  say(exportMessage, "Exporting", true);
+  if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, t("The two passphrases differ"));
+  say(exportMessage, t("Exporting"), true);
   try {
     const result = await invoke<{ hosts: number; secrets: number; keys: number; themes: number; snippets: number; tunnels: number; missing: string[] }>("bundle_export", {
       path: exportPath.value.trim(),
       passphrase: full ? passphrase : null,
       extras: { themes: customThemes(), snippets: snippets(), tunnels: savedTunnels() },
     });
-    const content = full ? `, ${plural(result.secrets, "secret", "secrets")}, ${plural(result.keys, "key", "keys")}` : ", no secrets";
+    const content = full ? `, ${plural(result.secrets, t("secret"), t("secrets"))}, ${plural(result.keys, t("key"), t("keys"))}` : t(", no secrets");
     const extras = [
-      [result.themes, "theme", "themes"],
-      [result.snippets, "snippet", "snippets"],
-      [result.tunnels, "tunnel", "tunnels"],
+      [result.themes, t("theme"), t("themes")],
+      [result.snippets, t("snippet"), t("snippets")],
+      [result.tunnels, t("tunnel"), t("tunnels")],
     ] as const;
     const more = extras.filter(([count]) => count > 0).map(([count, one, many]) => `, ${plural(count, one, many)}`).join("");
-    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}${more}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
+    say(exportMessage, t("Exported: {0}{1}{2}. {3}", plural(result.hosts, t("host"), t("hosts")), content, more, result.missing.join("; ")).trim(), result.missing.length === 0);
   } catch (error) {
     say(exportMessage, String(error));
   }
@@ -632,19 +633,19 @@ byId("import-hosts").addEventListener("click", () => {
 });
 
 byId("i-browse").addEventListener("click", async () => {
-  const picked = await open({ multiple: false, title: "File to import", filters: importKind.value === "amarre" ? AMARRE_FILES : [] });
+  const picked = await open({ multiple: false, title: t("File to import"), filters: importKind.value === "amarre" ? AMARRE_FILES : [] });
   if (typeof picked === "string") importPath.value = picked;
 });
 
 byId("import-form").addEventListener("submit", async (event) => {
   if ((event.submitter as HTMLButtonElement | null)?.value !== "run") return;
   event.preventDefault();
-  say(importMessage, "Importing", true);
+  say(importMessage, t("Importing"), true);
   if (importKind.value === "config") {
     try {
       const result = await invoke<{ added: number; skipped: number; passwords: number }>("ssh_config_import", { path: importPath.value.trim() || null });
-      const todo = result.passwords > 0 ? ` ${plural(result.passwords, "host needs", "hosts need")} a password: edit to set it.` : "";
-      say(importMessage, `Imported: ${plural(result.added, "host added", "hosts added")}, ${result.skipped} already known.${todo}`, true);
+      const todo = result.passwords > 0 ? t(" {0} a password: edit to set it.", plural(result.passwords, t("host needs"), t("hosts need"))) : "";
+      say(importMessage, t("Imported: {0}, {1} already known.{2}", plural(result.added, t("host added"), t("hosts added")), result.skipped, todo), true);
       await refreshHosts();
     } catch (error) {
       say(importMessage, String(error));
@@ -657,26 +658,26 @@ byId("import-form").addEventListener("submit", async (event) => {
       passphrase: importPassphrase.value || null,
     });
     const parts = [
-      plural(result.added, "host added", "hosts added"),
-      plural(result.updated, "updated", "updated"),
-      plural(result.secrets, "secret", "secrets"),
-      plural(result.keys, "key", "keys"),
+      plural(result.added, t("host added"), t("hosts added")),
+      plural(result.updated, t("updated"), t("updated")),
+      plural(result.secrets, t("secret"), t("secrets")),
+      plural(result.keys, t("key"), t("keys")),
     ];
     const themes = importThemes(result.themes);
-    if (themes > 0) parts.push(plural(themes, "theme", "themes"));
+    if (themes > 0) parts.push(plural(themes, t("theme"), t("themes")));
     for (const snippet of result.snippets) saveSnippet(snippet.name, snippet.command);
-    if (result.snippets.length > 0) parts.push(plural(result.snippets.length, "snippet", "snippets"));
-    if (importTunnels(result.tunnels) > 0) parts.push(plural(result.tunnels.length, "tunnel", "tunnels"));
-    say(importMessage, `Imported: ${parts.join(", ")}.`, true);
+    if (result.snippets.length > 0) parts.push(plural(result.snippets.length, t("snippet"), t("snippets")));
+    if (importTunnels(result.tunnels) > 0) parts.push(plural(result.tunnels.length, t("tunnel"), t("tunnels")));
+    say(importMessage, t("Imported: {0}.", parts.join(", ")), true);
     await refreshKeys();
     await refreshHosts();
   } catch (caught) {
     const error = caught as { kind: string; message?: string };
     const text =
       error.kind === "passphraseRequired"
-        ? "This file is encrypted: enter its passphrase"
+        ? t("This file is encrypted: enter its passphrase")
         : error.kind === "wrongPassphrase"
-          ? "Wrong passphrase"
+          ? t("Wrong passphrase")
           : (error.message ?? String(caught));
     say(importMessage, text);
     if (error.kind !== "other") importPassphrase.focus();
@@ -694,7 +695,7 @@ function askTrust(host: Host, fingerprint: string, address: string): Promise<boo
     () =>
       new Promise<boolean>((resolve) => {
         // A jump host shows its own key: it is named by its address, the only thing the key is tied to.
-        byId("host-key-name").textContent = address === `${host.address}:${host.port}` ? host.name : `${address}, on the way to ${host.name},`;
+        byId("host-key-name").textContent = address === `${host.address}:${host.port}` ? host.name : t("{0}, on the way to {1},", address, host.name);
         byId("fingerprint").textContent = fingerprint;
         hostKeyDialog.returnValue = "cancel";
         hostKeyDialog.addEventListener("close", () => resolve(hostKeyDialog.returnValue === "trust"), { once: true });
@@ -713,7 +714,7 @@ function askQuestions(host: Host, asked: Extract<ConnectError, { kind: "interact
     () =>
       new Promise<string[] | null>((resolve) => {
         const inputs = asked.questions.map((question) => el("input", { type: question.echo ? "text" : "password", required: true }));
-        byId("questions-title").textContent = `${host.name} asks`;
+        byId("questions-title").textContent = t("{0} asks", host.name);
         byId("questions-note").textContent = [asked.name, asked.instructions].filter(Boolean).join(": ");
         byId("questions-fields").replaceChildren(...asked.questions.map((question, index) => el("label", { className: "wide" }, `${question.prompt.trim()} `, inputs[index])));
         questionsDialog.returnValue = "cancel";
@@ -773,13 +774,13 @@ function describe(error: ConnectError): string {
   if (typeof error === "string") return error;
   switch (error.kind) {
     case "authFailed":
-      return "Authentication refused";
+      return t("Authentication refused");
     case "hostKeyChanged":
-      return `Server key changed (known_hosts line ${error.line}): connection refused`;
+      return t("Server key changed (known_hosts line {0}): connection refused", error.line);
     case "unknownHost":
-      return "Connection cancelled: host not trusted";
+      return t("Connection cancelled: host not trusted");
     case "interactive":
-      return "Connection cancelled: the server asks for a code at login";
+      return t("Connection cancelled: the server asks for a code at login");
     case "other":
       return error.message;
   }
@@ -790,7 +791,7 @@ function setState(pane: Pane, state: "connecting" | "connected" | "closed"): voi
 }
 
 function note(pane: Pane, text: string): void {
-  pane.term?.write(`\r\n\x1b[33m${text}\x1b[0m\r\n\x1b[2mPress Enter to reconnect\x1b[0m\r\n`);
+  pane.term?.write(`\r\n\x1b[33m${text}\x1b[0m\r\n\x1b[2m${t("Press Enter to reconnect")}\x1b[0m\r\n`);
 }
 
 // Seconds before each automatic reconnection; after the last one, the terminal waits for Enter.
@@ -800,7 +801,7 @@ const RETRY_DELAYS = [2, 5, 10, 30];
 function retrySoon(pane: Pane, attempt: number, why: string): void {
   if (!autoReconnect() || attempt >= RETRY_DELAYS.length) return note(pane, why);
   const seconds = RETRY_DELAYS[attempt];
-  const next = `Reconnecting in ${seconds} s (attempt ${attempt + 1} of ${RETRY_DELAYS.length}). Press Enter to retry now.`;
+  const next = t("Reconnecting in {0} s (attempt {1} of {2}). Press Enter to retry now.", seconds, attempt + 1, RETRY_DELAYS.length);
   pane.term?.write(`\r\n\x1b[33m${why}\x1b[0m\r\n\x1b[2m${next}\x1b[0m\r\n`);
   pane.retry = window.setTimeout(() => connect(pane, null, attempt + 1), seconds * 1000);
 }
@@ -889,7 +890,7 @@ function updateTab(tab: Tab): void {
   const others = all.length - 1;
   // Name of the focused pane, or failing that of the tab's first terminal.
   const named = [tab.focused, ...all].find((pane) => pane && !isEmpty(pane));
-  const name = named ? paneName(named) : "New tab";
+  const name = named ? paneName(named) : t("New tab");
   tab.label.textContent = others > 0 ? `${name} +${others}` : name;
   tab.handle.querySelector<HTMLElement>(".tab-tile")!.dataset.color = named?.host?.color ?? "";
 }
@@ -907,10 +908,10 @@ function createPane(tab: Tab): Pane {
   const title = el("span", { className: "leaf-title" });
   const body = el("div", { className: "leaf-body" });
   const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, retry: null, sessionId: null, connecting: false };
-  const historyButton = iconButton("History and snippets", "history", () => toggleHistory(pane));
+  const historyButton = iconButton(t("History and snippets"), "history", () => toggleHistory(pane));
   historyButton.classList.add("leaf-history");
   historyButton.hidden = true;
-  const findButton = iconButton("Find in terminal (Ctrl+Shift+F)", "search", () => pane.find?.());
+  const findButton = iconButton(t("Find in terminal (Ctrl+Shift+F)"), "search", () => pane.find?.());
   findButton.classList.add("leaf-find");
   findButton.hidden = true;
   pane.el = el(
@@ -922,10 +923,10 @@ function createPane(tab: Tab): Pane {
       title,
       findButton,
       historyButton,
-      iconButton("Split right", "right", () => splitPane(pane, "row")),
-      iconButton("Split down", "down", () => splitPane(pane, "column")),
-      iconButton("Maximize or restore", "max", () => toggleMax(pane)),
-      iconButton("Close pane", "close", () => closePane(pane)),
+      iconButton(t("Split right"), "right", () => splitPane(pane, "row")),
+      iconButton(t("Split down"), "down", () => splitPane(pane, "column")),
+      iconButton(t("Maximize or restore"), "max", () => toggleMax(pane)),
+      iconButton(t("Close pane"), "close", () => closePane(pane)),
     ),
     body,
   );
@@ -939,13 +940,13 @@ function createPane(tab: Tab): Pane {
 const isEmpty = (pane: Pane) => pane.host === null && pane.files === null;
 
 function paneName(pane: Pane): string {
-  if (pane.files === null) return pane.host?.name ?? "New pane";
-  return pane.host ? `${pane.host.name}: files` : "Local files";
+  if (pane.files === null) return pane.host?.name ?? t("New pane");
+  return pane.host ? t("{0}: files", pane.host.name) : t("Local files");
 }
 
 /** Empty pane: host cards. An SSH tab opens terminals, an SFTP tab opens files. */
 function showPicker(pane: Pane): void {
-  pane.title.textContent = "New pane";
+  pane.title.textContent = t("New pane");
   const files = pane.tab.kind === "sftp";
   const card = (label: string, glyph: "server" | "folder", color: string, name: string, detail: string, onclick: () => void) =>
     el(
@@ -959,15 +960,15 @@ function showPicker(pane: Pane): void {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((host) =>
       files
-        ? card(`Files of ${host.name}`, "folder", host.color, host.name, `sftp, ${host.user}`, () => startFiles(pane, host))
-        : card(`Terminal on ${host.name}`, "server", host.color, host.name, `ssh, ${host.user}`, () => startTerminal(pane, host)),
+        ? card(t("Files of {0}", host.name), "folder", host.color, host.name, `sftp, ${host.user}`, () => startFiles(pane, host))
+        : card(t("Terminal on {0}", host.name), "server", host.color, host.name, `ssh, ${host.user}`, () => startTerminal(pane, host)),
     );
-  if (files) cards.push(card("Local files", "folder", "grey", "Local files", "this computer", () => startFiles(pane, null)));
+  if (files) cards.push(card(t("Local files"), "folder", "grey", t("Local files"), t("this computer"), () => startFiles(pane, null)));
   pane.body.replaceChildren(
     el(
       "div",
       { className: "picker" },
-      cards.length > 0 ? el("div", { className: "pick-grid" }, ...cards) : el("p", { className: "hint", textContent: "No hosts yet." }),
+      cards.length > 0 ? el("div", { className: "pick-grid" }, ...cards) : el("p", { className: "hint", textContent: t("No hosts yet.") }),
     ),
   );
 }
@@ -1038,16 +1039,16 @@ async function toggleHistory(pane: Pane): Promise<void> {
   const hostId = pane.host.id;
   let mode: "history" | "snippets" = "history";
   let commands: string[] = [];
-  let note = "Loading history";
+  let note = t("Loading history");
 
-  const filter = el("input", { type: "search", placeholder: "Filter", ariaLabel: "Filter commands" });
+  const filter = el("input", { type: "search", placeholder: t("Filter"), ariaLabel: t("Filter commands") });
   const list = el("div", { className: "history-list" });
   const option = (text: string) => {
     const input = el("input", { type: "checkbox", className: "switch" });
     return [input, el("label", { className: "history-option" }, input, text)] as const;
   };
-  const [runNow, runLabel] = option("Run at once");
-  const [everywhere, everywhereLabel] = option("All terminals of this tab");
+  const [runNow, runLabel] = option(t("Run at once"));
+  const [everywhere, everywhereLabel] = option(t("All terminals of this tab"));
   const send = (command: string) => {
     for (const target of everywhere.checked ? panesOf(pane.tab) : [pane]) {
       if (target.sessionId === null || target.term === null) continue;
@@ -1058,10 +1059,10 @@ async function toggleHistory(pane: Pane): Promise<void> {
     pane.term?.focus();
   };
 
-  const name = el("input", { placeholder: "Name (optional)", ariaLabel: "Snippet name", maxLength: 60 });
-  const command = el("input", { placeholder: "Command", ariaLabel: "Snippet command", required: true, spellcheck: false });
+  const name = el("input", { placeholder: t("Name (optional)"), ariaLabel: t("Snippet name"), maxLength: 60 });
+  const command = el("input", { placeholder: t("Command"), ariaLabel: t("Snippet command"), required: true, spellcheck: false });
   const submit = el("button", { type: "submit" });
-  const cancel = el("button", { type: "button", textContent: "Cancel" });
+  const cancel = el("button", { type: "button", textContent: t("Cancel") });
   const add = el("form", { className: "snippet-add" }, name, command, submit, cancel);
   /** Command of the snippet being edited in the form; `null` when the form adds a new one. */
   let editing: string | null = null;
@@ -1069,7 +1070,7 @@ async function toggleHistory(pane: Pane): Promise<void> {
     editing = snippet?.command ?? null;
     name.value = snippet?.name ?? "";
     command.value = snippet?.command ?? "";
-    submit.textContent = snippet ? "Save changes" : "Save snippet";
+    submit.textContent = snippet ? t("Save changes") : t("Save snippet");
     cancel.hidden = snippet === null;
     if (snippet) command.focus();
   };
@@ -1090,13 +1091,13 @@ async function toggleHistory(pane: Pane): Promise<void> {
     render();
   });
 
-  const modes = el("div", { className: "segmented", role: "group", ariaLabel: "List" });
+  const modes = el("div", { className: "segmented", role: "group", ariaLabel: t("List") });
   const render = () => {
     modes.replaceChildren(
       ...(["history", "snippets"] as const).map((each) =>
         el("button", {
           type: "button",
-          textContent: each === "history" ? "History" : "Snippets",
+          textContent: each === "history" ? t("History") : t("Snippets"),
           ariaPressed: String(mode === each),
           onclick: () => {
             mode = each;
@@ -1110,15 +1111,15 @@ async function toggleHistory(pane: Pane): Promise<void> {
     const empty = (text: string) => list.replaceChildren(el("p", { className: "hint", textContent: text }));
     if (mode === "snippets") {
       const shown = snippets().filter((each) => `${each.name}\n${each.command}`.toLowerCase().includes(typed));
-      if (shown.length === 0) return empty(typed ? "No snippet matches." : "No snippets yet. Save a command below, or right-click one in the history.");
+      if (shown.length === 0) return empty(typed ? t("No snippet matches.") : t("No snippets yet. Save a command below, or right-click one in the history."));
       return list.replaceChildren(
         ...shown.map((each) =>
           el(
             "div",
             { className: "snippet-row" },
             el("button", { type: "button", textContent: each.name || each.command, title: each.command, onclick: () => send(each.command) }),
-            iconButton(`Edit snippet ${each.name || each.command}`, "pencil", () => edit(each)),
-            iconButton(`Delete snippet ${each.name || each.command}`, "trash", () => {
+            iconButton(t("Edit snippet {0}", each.name || each.command), "pencil", () => edit(each)),
+            iconButton(t("Delete snippet {0}", each.name || each.command), "trash", () => {
               localStorage.setItem(SNIPPETS, JSON.stringify(snippets().filter((other) => other.command !== each.command)));
               if (editing === each.command) edit(null);
               render();
@@ -1129,7 +1130,7 @@ async function toggleHistory(pane: Pane): Promise<void> {
     }
     const recent = typedCommands.get(hostId) ?? [];
     const shown = [...recent, ...commands.filter((each) => !recent.includes(each))].filter((each) => each.toLowerCase().includes(typed));
-    if (note || shown.length === 0) return empty(note || "No commands.");
+    if (note || shown.length === 0) return empty(note || t("No commands."));
     list.replaceChildren(
       ...shown.map((each) =>
         el("button", {
@@ -1137,7 +1138,7 @@ async function toggleHistory(pane: Pane): Promise<void> {
           textContent: each,
           title: each,
           onclick: () => send(each),
-          oncontextmenu: (event: MouseEvent) => contextMenu(event, [["Save as snippet", () => saveSnippet("", each)]]),
+          oncontextmenu: (event: MouseEvent) => contextMenu(event, [[t("Save as snippet"), () => saveSnippet("", each)]]),
         }),
       ),
     );
@@ -1233,7 +1234,7 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
   else if (session !== null) attach(pane, session);
   else {
     setState(pane, "closed");
-    note(pane, "Disconnected");
+    note(pane, t("Disconnected"));
   }
 }
 
@@ -1241,7 +1242,7 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
 function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): void {
   const open = screen.querySelector<HTMLInputElement>(".term-search input");
   if (open) return open.select();
-  const input = el("input", { placeholder: "Find", ariaLabel: "Find in terminal", spellcheck: false });
+  const input = el("input", { placeholder: t("Find"), ariaLabel: t("Find in terminal"), spellcheck: false });
   const count = el("span", { className: "term-search-count", role: "status" });
   const options = () => {
     const [match, active] = matchColours();
@@ -1249,7 +1250,7 @@ function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): v
   };
   const find = (back: boolean) => (back ? search.findPrevious(input.value, options()) : search.findNext(input.value, options()));
   const results = search.onDidChangeResults(({ resultIndex, resultCount }) => {
-    count.textContent = input.value === "" ? "" : resultCount === 0 ? "No results" : `${resultIndex + 1} of ${resultCount}`;
+    count.textContent = input.value === "" ? "" : resultCount === 0 ? t("No results") : `${resultIndex + 1} of ${resultCount}`;
   });
   const close = () => {
     results.dispose();
@@ -1269,9 +1270,9 @@ function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): v
     { className: "term-search", role: "search" },
     input,
     count,
-    iconButton("Previous match (Shift+Enter)", "previous", () => find(true)),
-    iconButton("Next match (Enter)", "chevron", () => find(false)),
-    iconButton("Close search (Escape)", "close", close),
+    iconButton(t("Previous match (Shift+Enter)"), "previous", () => find(true)),
+    iconButton(t("Next match (Enter)"), "chevron", () => find(false)),
+    iconButton(t("Close search (Escape)"), "close", close),
   );
   screen.append(bar);
   input.focus();
@@ -1440,7 +1441,7 @@ function groupChip(group: Group): HTMLElement {
     type: "button",
     className: "tab-group",
     textContent: group.collapsed ? `${group.name} ${members.length}` : group.name,
-    title: group.collapsed ? "Show the tabs of this group" : "Hide the tabs of this group",
+    title: group.collapsed ? t("Show the tabs of this group") : t("Hide the tabs of this group"),
     onclick: () => {
       if (dragged) return;
       group.collapsed = !group.collapsed;
@@ -1451,17 +1452,17 @@ function groupChip(group: Group): HTMLElement {
   chip.addEventListener("pointerdown", (down) => startDrag(down, members, true));
   chip.addEventListener("contextmenu", (event) =>
     contextMenu(event, [
-      ["Rename group", () => renameGroup(group, chip)],
-      ["Ungroup", () => regroup(members, null)],
+      [t("Rename group"), () => renameGroup(group, chip)],
+      [t("Ungroup"), () => regroup(members, null)],
       ...sendItems(members),
-      ["Close group", () => members.forEach(closeTab)],
+      [t("Close group"), () => members.forEach(closeTab)],
     ]),
   );
   return chip;
 }
 
 function renameGroup(group: Group, chip: HTMLElement): void {
-  const input = el("input", { className: "tab-group-name", value: group.name, ariaLabel: "Group name" });
+  const input = el("input", { className: "tab-group-name", value: group.name, ariaLabel: t("Group name") });
   chip.replaceWith(input);
   input.select();
   // Rebuilding the bar removes the field, which blurs it: the second call finds it gone.
@@ -1499,9 +1500,9 @@ function tabMenu(event: MouseEvent, tab: Tab): void {
   const others = [...new Set(tabs.map((other) => other.group))].filter((group): group is Group => group !== null && group !== tab.group);
   contextMenu(event, [
     [
-      "Add to new group",
+      t("Add to new group"),
       () => {
-        const group: Group = { name: `Group ${groupsMade + 1}`, color: GROUP_COLORS[groupsMade % GROUP_COLORS.length], collapsed: false };
+        const group: Group = { name: t("Group {0}", groupsMade + 1), color: GROUP_COLORS[groupsMade % GROUP_COLORS.length], collapsed: false };
         groupsMade += 1;
         const at = tabs.indexOf(tab);
         tab.group = group;
@@ -1514,10 +1515,10 @@ function tabMenu(event: MouseEvent, tab: Tab): void {
         renderTabBar();
       },
     ],
-    ...others.map((group): [string, () => void] => [`Move to ${group.name}`, () => regroup([tab], group)]),
-    ...(tab.group !== null ? ([["Remove from group", () => regroup([tab], null)]] as [string, () => void][]) : []),
+    ...others.map((group): [string, () => void] => [t("Move to {0}", group.name), () => regroup([tab], group)]),
+    ...(tab.group !== null ? ([[t("Remove from group"), () => regroup([tab], null)]] as [string, () => void][]) : []),
     ...sendItems([tab]),
-    ["Close tab", () => closeTab(tab)],
+    [t("Close tab"), () => closeTab(tab)],
   ]);
 }
 
@@ -1609,12 +1610,12 @@ async function refreshWindows(): Promise<void> {
   otherWindows = (await invoke<WindowInfo[]>("windows_list")).filter((other) => !other.current);
 }
 
-const windowName = (label: string) => (label === "main" ? "main window" : `window ${label.slice(2)}`);
+const windowName = (label: string) => (label === "main" ? t("main window") : t("window {0}", label.slice(2)));
 
 function sendItems(moving: Tab[]): [string, () => void][] {
   return [
-    ["Send to new window", () => sendTabs(moving, null)],
-    ...otherWindows.map((other): [string, () => void] => [`Send to ${windowName(other.label)}`, () => sendTabs(moving, other.label)]),
+    [t("Send to new window"), () => sendTabs(moving, null)],
+    ...otherWindows.map((other): [string, () => void] => [t("Send to {0}", windowName(other.label)), () => sendTabs(moving, other.label)]),
   ];
 }
 
@@ -1793,7 +1794,7 @@ function closeTab(tab: Tab): void {
 
 function openTab(host: Host | null, kind: Tab["kind"] = "ssh"): Tab {
   const label = el("button", { type: "button", className: "tab-select", role: "tab", onclick: () => activate(tab) });
-  const close = el("button", { type: "button", className: "tab-close", ariaLabel: "Close tab", onclick: () => closeTab(tab) }, icon("close"));
+  const close = el("button", { type: "button", className: "tab-close", ariaLabel: t("Close tab"), onclick: () => closeTab(tab) }, icon("close"));
   label.dataset.kind = kind.toUpperCase();
   const tab: Tab = { kind, handle: el("div", { className: "tab" }, tile("tab-tile", kind === "sftp" ? "folder" : "terminal", ""), label, close), label, root: el("div", { className: "tab-root" }), focused: null, group: null };
   tabByHandle.set(tab.handle, tab);

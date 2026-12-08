@@ -28,6 +28,12 @@
       return;
     }
     localStorage.removeItem("e2e.phase");
+    // The scenario left the language on French: the page as written in index.html is translated.
+    await check(
+      "restart: page in French",
+      document.documentElement.lang === "fr" && $("#f-name").closest("label").textContent.trim() === "Nom" && $("#f-address").placeholder === "example.com ou 203.0.113.10" && $("#f-auth").options[0].textContent === "Mot de passe",
+      `${document.documentElement.lang} ${$("#f-name").closest("label").textContent.trim()} ${$("#f-address").placeholder}`,
+    );
     // Physical pixels, as window.json (written by run.ps1 before this launch) says.
     const wide = Math.round(window.outerWidth * devicePixelRatio);
     await check("restart: main window at the saved size", Math.abs(wide - 1180) <= 2 && Math.abs(Math.round(window.outerHeight * devicePixelRatio) - 740) <= 2, `${wide}x${Math.round(window.outerHeight * devicePixelRatio)}`);
@@ -60,11 +66,17 @@
     const saved = JSON.parse(await call("session_load"));
     await check("tab and second window closed: nothing left to restore", saved.own.chunks.length === 0 && saved.others.length === 0, JSON.stringify(saved));
     $("#nav-settings").click();
-    $$(".theme-card").find((card) => card.lastElementChild?.textContent === "Slate").click();
+    await check("restart: parts built by the code in French", $("#settings h2").textContent === "Langue" && $$("#settings .segmented button").some((node) => node.textContent === "Fran\u00e7ais" && node.ariaPressed === "true"), $("#settings h2").textContent);
+    $$(".theme-card").find((card) => card.lastElementChild?.textContent === "Ardoise").click();
     await check("back to the default theme", document.documentElement.style.getPropertyValue("--bg") === "#1d2033");
     $("#nav-hosts").click();
   } catch (error) {
     await report(`FAIL ${error.message}`);
+  }
+  // English again for the next run, whatever happened above.
+  if (window.__TAURI_INTERNALS__.metadata.currentWindow.label === "main") {
+    const { language, ...english } = JSON.parse(localStorage.getItem("amarre.settings") ?? "{}");
+    localStorage.setItem("amarre.settings", JSON.stringify(english));
   }
   await report("DONE");
 })();

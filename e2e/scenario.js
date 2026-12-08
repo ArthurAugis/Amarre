@@ -78,6 +78,13 @@
       back.click();
       return;
     }
+    // A run stopped while the interface was in French (see restart.js) would start this one in French.
+    if (document.documentElement.lang === "fr") {
+      const { language, ...english } = JSON.parse(localStorage.getItem("amarre.settings"));
+      localStorage.setItem("amarre.settings", JSON.stringify(english));
+      location.reload();
+      return;
+    }
     localStorage.removeItem("e2e.phase");
     localStorage.removeItem("amarre.tunnels");
     await until("list loaded", () => $("#hosts").textContent !== "");
@@ -1086,6 +1093,16 @@
     await sleep(500);
     await check("interface size: 125 %", Math.abs(devicePixelRatio / ratio - 1.25) < 0.02 && sizeButton("125 %").ariaPressed === "true", String(devicePixelRatio / ratio));
     sizeButton("100 %").click();
+    // Languages: one per file of src/locales; the choice is saved and applies at the next launch.
+    await check("language: English in use, French offered", sizeButton("English")?.ariaPressed === "true" && sizeButton("Fran\u00e7ais")?.ariaPressed === "false");
+    sizeButton("Fran\u00e7ais").click();
+    await check(
+      "language saved, interface unchanged until the restart",
+      JSON.parse(localStorage.getItem("amarre.settings")).language === "fr" && sizeButton("Fran\u00e7ais").ariaPressed === "true" && $("#settings h2").textContent === "Language",
+      $("#settings h2").textContent,
+    );
+    sizeButton("English").click();
+    await check("language set back", JSON.parse(localStorage.getItem("amarre.settings")).language === "en");
     await sleep(500);
     await check("interface size: back to 100 %", Math.abs(devicePixelRatio / ratio - 1) < 0.02, String(devicePixelRatio / ratio));
     button($(".theme-editor"), "Delete theme").click();
@@ -1409,6 +1426,8 @@
       kept.own.chunks.length === 1 && kept.own.chunks[0].group.name === "Kept" && kept.others.length === 1 && JSON.stringify(kept.others[0]).includes('"path":"/home/test/site"') && !JSON.stringify(kept).includes("secret"),
       JSON.stringify(kept),
     );
+    // The next launch is in French: restart.js checks the translated interface, then puts English back.
+    localStorage.setItem("amarre.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("amarre.settings")), language: "fr" }));
   } catch (error) {
     await report(`FAIL ${error.message}`);
   }
