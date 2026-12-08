@@ -57,10 +57,15 @@ fn hosts_list() -> Result<Vec<Host>, String> {
 }
 
 /// `secret`: absent leaves the secret in place, empty erases it, anything else replaces it.
+/// `secret_from`: a duplicated host takes the secret of the host it copies, when none was typed for it.
 #[tauri::command]
-fn host_save(host: Host, secret: Option<String>) -> Result<(), String> {
+fn host_save(host: Host, secret: Option<String>, secret_from: Option<String>) -> Result<(), String> {
     let id = host.id.clone();
     hosts::upsert(&hosts::default_file()?, host)?;
+    let secret = match (secret, secret_from) {
+        (None, Some(from)) => hosts::secret(&from)?,
+        (secret, _) => secret,
+    };
     match secret {
         Some(secret) => hosts::set_secret(&id, &secret),
         None => Ok(()),

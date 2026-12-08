@@ -115,6 +115,7 @@
           <label class="wide">Group <input id="f-group" list="groups" placeholder="optional" /></label>
           <datalist id="groups"></datalist>
           <label class="wide">Jump host <select id="f-jump"></select></label>
+          <label class="wide">Startup command <input id="f-startup" placeholder="optional, typed when a terminal opens" spellcheck="false" autocapitalize="off" /></label>
           <fieldset class="wide swatches">
             <legend>Tile colour</legend>
             <input type="radio" name="f-color" value="blue" aria-label="Blue" title="Blue" checked />
@@ -153,6 +154,7 @@
         <p id="form-error" role="alert"></p>
         <menu>
           <button id="delete-host" type="button" class="danger">Delete</button>
+          <button id="duplicate-host" type="button">Duplicate</button>
           <span class="spacer"></span>
           <button value="cancel" formnovalidate>Cancel</button>
           <button value="save" class="primary">Save</button>

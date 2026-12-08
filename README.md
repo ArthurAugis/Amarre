@@ -31,7 +31,8 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Login with the keys of a running SSH agent: the OpenSSH agent of Windows, or Pageant
 - Jump hosts (`ssh -J`): a host can be reached through another one, itself through another
 - Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
-- Hosts as cards, with groups, colours and search
+- Hosts as cards, with groups, colours and search; a host can be duplicated, password included
+- Startup command per host, typed in every terminal opened on it
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Authorise a key on a host in one click, like `ssh-copy-id`
 - Import from `~/.ssh/config`

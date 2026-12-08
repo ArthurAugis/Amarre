@@ -33,6 +33,8 @@ interface Host {
   auth: HostAuth;
   /** Identifier of the host to connect through, if any. */
   jump?: string | null;
+  /** Command typed in every terminal opened on the host. */
+  startup?: string;
 }
 
 type ConnectError =
@@ -401,6 +403,7 @@ const hostDialog = byId<HTMLDialogElement>("host-dialog");
 const hostForm = byId<HTMLFormElement>("host-form");
 const formError = byId("form-error");
 const deleteButton = byId<HTMLButtonElement>("delete-host");
+const duplicateButton = byId<HTMLButtonElement>("duplicate-host");
 const field = {
   name: byId<HTMLInputElement>("f-name"),
   address: byId<HTMLInputElement>("f-address"),
@@ -413,8 +416,11 @@ const field = {
   keyPath: byId<HTMLInputElement>("f-key-path"),
   passphrase: byId<HTMLInputElement>("f-passphrase"),
   jump: byId<HTMLSelectElement>("f-jump"),
+  startup: byId<HTMLInputElement>("f-startup"),
 };
 let editing: Host | null = null;
+/** The host the form was filled from, when it creates a copy of it. */
+let copied: Host | null = null;
 
 function syncAuthFields(): void {
   for (const label of hostForm.querySelectorAll<HTMLElement>("[data-auth]")) {
@@ -425,6 +431,8 @@ function syncAuthFields(): void {
 
 function editHost(host: Host | null): void {
   editing = host;
+  copied = null;
+  field.startup.value = host?.startup ?? "";
   byId("host-title").textContent = host ? `Edit ${host.name}` : "New host";
   field.name.value = host?.name ?? "";
   field.address.value = host?.address ?? "";
@@ -455,7 +463,7 @@ function editHost(host: Host | null): void {
   byId("groups").replaceChildren(
     ...[...new Set(hosts.map((known) => known.group).filter(Boolean))].map((group) => el("option", { value: group })),
   );
-  deleteButton.hidden = host === null;
+  deleteButton.hidden = duplicateButton.hidden = host === null;
   deleteButton.textContent = "Delete";
   formError.textContent = "";
   syncAuthFields();
@@ -469,8 +477,10 @@ hostForm.addEventListener("submit", async (event) => {
 
   const kind = field.auth.value as HostAuth["kind"];
   const secretField = kind === "password" ? field.password : field.passphrase;
-  const kindChanged = editing !== null && editing.auth.kind !== kind;
-  if (kind === "password" && secretField.value === "" && (editing === null || kindChanged)) {
+  // A copy keeps the secret of its model the way an edited host keeps its own.
+  const model = editing ?? copied;
+  const kindChanged = model !== null && model.auth.kind !== kind;
+  if (kind === "password" && secretField.value === "" && (model === null || kindChanged)) {
     formError.textContent = "Password required";
     return;
   }
@@ -487,14 +497,26 @@ hostForm.addEventListener("submit", async (event) => {
     color: hostForm.querySelector<HTMLInputElement>("[name=f-color]:checked")!.value,
     auth: kind === "key" ? { kind, path: field.key.value || field.keyPath.value.trim() } : { kind },
     jump: field.jump.value || null,
+    startup: field.startup.value.trim(),
   };
   try {
-    await invoke("host_save", { host, secret });
+    await invoke("host_save", { host, secret, secretFrom: secret === null && !kindChanged ? (copied?.id ?? null) : null });
     hostDialog.close();
     await refreshHosts();
   } catch (error) {
     formError.textContent = String(error);
   }
+});
+
+// The form goes on as a new host, with what it shows: only the name must differ.
+duplicateButton.addEventListener("click", () => {
+  copied = editing;
+  editing = null;
+  byId("host-title").textContent = "New host";
+  field.name.value = `${field.name.value} copy`;
+  deleteButton.hidden = duplicateButton.hidden = true;
+  for (const secret of [field.password, field.passphrase]) if (secret.placeholder === "unchanged if empty") secret.placeholder = "same as the copied host if empty";
+  field.name.select();
 });
 
 // Two clicks to delete: the first one asks for confirmation.
@@ -842,6 +864,8 @@ async function connect(pane: Pane, trustFingerprint: string | null = null, attem
     }
     pane.sessionId = sessionId;
     setState(pane, "connected");
+    // Typed as the user would: it runs in the shell of the session, and shows in the terminal.
+    if (host.startup) invoke("ssh_write", { id: sessionId, data: `${host.startup}\r` });
   } catch (caught) {
     const error = caught as ConnectError;
     if (error.kind === "unknownHost" && paneByEl.has(pane.el) && (await askTrust(host, error.fingerprint, error.address))) {

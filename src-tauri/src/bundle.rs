@@ -292,6 +292,7 @@ mod tests {
             color: "pink".into(),
             auth,
             jump: None,
+            startup: String::new(),
         }
     }
 

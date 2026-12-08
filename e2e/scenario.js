@@ -194,6 +194,32 @@
     $("#delete-host").click();
     await until("host behind a jump host deleted", () => !hostNames().includes("Behind bastion"));
 
+    // --- duplicated host: same settings and password under another name; startup command typed once connected
+    $("#home-tab").click();
+    $("#new-host").click();
+    await check("new host: nothing to duplicate, no startup command", $("#duplicate-host").hidden && $("#f-startup").value === "");
+    hostDialog.querySelector("button[value=cancel]").click();
+    editRow("Renamed test");
+    await check("edited host: can be duplicated", !$("#duplicate-host").hidden);
+    $("#f-startup").value = "cd /srv && ls";
+    $("#duplicate-host").click();
+    await check("duplicate: the form goes on as a new host", $("#host-title").textContent === "New host" && $("#f-name").value === "Renamed test copy" && $("#delete-host").hidden && $("#duplicate-host").hidden && $("#f-password").value === "");
+    await save();
+    await until("copy listed", () => hostNames().includes("Renamed test copy"));
+    const [model, copy] = await call("hosts_list").then((list) => ["Renamed test", "Renamed test copy"].map((name) => list.find((host) => host.name === name)));
+    await check("copy: its own identifier, the same settings, the model untouched", copy.id !== model.id && copy.address === model.address && copy.user === model.user && copy.startup === "cd /srv && ls" && model.startup === undefined, JSON.stringify(copy));
+    $$(".host-open").find((row) => row.textContent.includes("Renamed test copy")).click();
+    await until("copy connected with the password of its model", () => state(0) === "connected");
+    await until("startup command typed in the terminal", () => screen().includes("cd /srv && ls"));
+    await check("startup command sent once connected", true);
+    $$(".tab-close").at(-1).click();
+    $("#home-tab").click();
+    editRow("Renamed test copy");
+    await check("startup command shown on edit", $("#f-startup").value === "cd /srv && ls");
+    $("#delete-host").click();
+    $("#delete-host").click();
+    await until("copy deleted", () => !hostNames().includes("Renamed test copy"));
+
     // --- two-factor login: the server asks a code after the password, a dialog passes the question on
     $("#home-tab").click();
     $("#new-host").click();

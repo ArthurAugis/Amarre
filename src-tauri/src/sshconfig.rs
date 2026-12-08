@@ -55,6 +55,7 @@ pub fn parse(text: &str, default_user: &str) -> Vec<Host> {
                     None => HostAuth::Password,
                 },
                 jump: None,
+                startup: String::new(),
             };
             if host.validate().is_ok() && hosts.iter().all(|known| known.name != host.name) {
                 hosts.push(host);

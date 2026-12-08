@@ -44,6 +44,9 @@ pub struct Host {
     /// Identifier of the host to connect through (`ssh -J`), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump: Option<String>,
+    /// Command typed in every terminal opened on the host, once connected; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub startup: String,
 }
 
 impl Host {
@@ -194,6 +197,7 @@ mod tests {
             color: String::new(),
             auth: HostAuth::Password,
             jump: None,
+            startup: String::new(),
         }
     }
 
