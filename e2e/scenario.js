@@ -367,6 +367,20 @@
     await until("dragged file arrived", () => names(local) === ".ssh,site,.env");
     await check("drag and drop between panes", outcome(remote) === "Done: 1 file copied." && !document.body.classList.contains("dragging-files"), outcome(remote));
 
+    // --- drag out of the window, towards File Explorer: without a held button, nothing is handed to Windows
+    const dragAway = (leaf, name) => {
+      row(leaf, name).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { buttons: 1, clientX: -20, clientY: 200 }));
+    };
+    const dropNote = (leaf) => leaf.querySelector(".files-message").textContent;
+    dragAway(local, ".env");
+    await until("local file dragged out: handed over as it is", () => dropNote(local).startsWith("Nothing dropped"));
+    remote.querySelector(".files-report").hidden = true;
+    dragAway(remote, ".env");
+    await until("remote file dragged out: downloaded first", () => dropNote(remote).startsWith("Nothing dropped: the button was released before"), 15000);
+    await check("drag out: download reported, drag state cleared", outcome(remote) === "Done: 1 file copied." && !document.body.classList.contains("dragging-files"), outcome(remote));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+
     // --- local deletion: same two steps as on the server
     select(local, ".env");
     const localEraser = button(local, "Delete");

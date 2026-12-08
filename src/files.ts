@@ -79,7 +79,7 @@ const views = new Set<View>();
 let clipboard: { fs: FsRef; host: string | null; paths: string[]; cut: boolean } | null = null;
 let nextJob = 1;
 /** Selection being dragged to another pane. */
-let dragged: { from: View; send(to: View): void } | null = null;
+let dragged: { from: View; send(to: View): void; out(): void; gone?: boolean } | null = null;
 
 const syncAllTargets = () => views.forEach((view) => view.syncTargets());
 
@@ -285,7 +285,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
               selected.add(entry.name);
             }
             anchor = index;
-            dragged = { from: view, send: (to) => send(to) };
+            dragged = { from: view, send: (to) => send(to), out: dragOut };
           }
           removeButton.textContent = "Delete";
           for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
@@ -394,6 +394,39 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     items.push(["New file", makeFile, { stays: true }], ["New folder", makeDir, { stays: true }], ["Refresh", () => load(view.path)]);
     contextMenu(event, items);
   });
+
+  /**
+   * The selection was dragged out of the window: hands it to Windows, for File Explorer or any other drop target.
+   * Local files go as they are. Remote ones are downloaded to a temporary folder first, then follow the pointer
+   * if the button is still held.
+   */
+  // Limitation: nothing follows the pointer while a remote selection downloads; a drop made before the end is lost.
+  // A data object rendered on drop (IDataObject with file contents) would remove that wait.
+  async function dragOut(): Promise<void> {
+    const names = [...selected];
+    if (names.length === 0 || view.fs === null || job !== null) return;
+    let paths = names.map((name) => view.join(name));
+    try {
+      if (!local) {
+        const folder = await invoke<string>("drag_folder");
+        const there: View = { ...view, root: el("div"), label: "the drop", fs: { kind: "local" }, path: folder, join: (name) => `${folder}\\${name}` };
+        message.textContent = "Downloading for the drop: keep the button down";
+        await send(
+          there,
+          names.map((name) => [view.join(name), there.join(name)]),
+        );
+        paths = names.map((name) => there.join(name));
+      }
+      const held = dragged !== null;
+      const taken = held && (await invoke<boolean>("drag_out", { paths }));
+      message.textContent = taken ? "" : local ? "Nothing dropped: the button was released" : "Nothing dropped: the button was released before the download ended. Hold it until the files follow the pointer, or use Transfer.";
+    } catch (error) {
+      message.textContent = String(error);
+    }
+    // Windows had the mouse during the drag: the release never reached this page.
+    dragged = null;
+    document.body.classList.remove("dragging-files");
+  }
 
   /**
    * Puts here what "Copy" or "Cut" picked. On the machine the files are on, a cut is a rename and a copy never
@@ -588,7 +621,14 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
 // Dragging a selection from one file pane to another starts the transfer.
 // Pointer events rather than HTML drag and drop: Tauri keeps the latter for files coming from Windows.
 window.addEventListener("pointermove", (event) => {
-  if (dragged && event.buttons === 1) document.body.classList.add("dragging-files");
+  if (!dragged || event.buttons !== 1) return;
+  document.body.classList.add("dragging-files");
+  // Past the edge of the window: the selection is on its way to another application.
+  const outside = event.clientX < 0 || event.clientY < 0 || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
+  if (outside && !dragged.gone) {
+    dragged.gone = true;
+    dragged.out();
+  }
 });
 window.addEventListener("pointerup", (event) => {
   const moving = document.body.classList.contains("dragging-files");

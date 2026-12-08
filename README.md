@@ -22,7 +22,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - SFTP and local file panes, side by side in the same tab
 - Recursive transfers between panes with progress, cancel, a report, and retry of failures
 - Conflict policy (overwrite, keep, overwrite if older) and symlink policy (recreate, copy contents, skip)
-- Drag and drop files and folders from Windows Explorer onto a remote pane
+- Drag and drop files and folders from Windows Explorer onto a remote pane, and from a pane out to Explorer
 - Right-click menu: new file, new folder, rename, copy, cut and paste on the server itself, permissions, delete, folder size
 - Sort by name, size, date or permissions
 

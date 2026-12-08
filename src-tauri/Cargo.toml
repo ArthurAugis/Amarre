@@ -31,6 +31,7 @@ junction = "2.1.0"
 age = "0.13.0"
 getrandom = "0.4"
 tauri-plugin-updater = "2"
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -1,4 +1,5 @@
 mod bundle;
+mod drag;
 #[cfg(debug_assertions)]
 mod e2e;
 mod fsys;
@@ -377,6 +378,37 @@ async fn fs_rename(fs: FsRef, from: String, to: String, files: State<'_, Files>)
     files.get(&fs)?.rename(&from, &to).await
 }
 
+fn drag_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("amarre-drag")
+}
+
+/// A new empty folder, where remote files are downloaded before being dragged out of the window.
+/// These folders are removed at the next launch.
+#[tauri::command]
+fn drag_folder() -> Result<String, String> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = drag_root().join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create a temporary folder: {error}"))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Drags local files out of the window, from under the pointer. `false`: the mouse button was already released.
+#[tauri::command]
+async fn drag_out(paths: Vec<String>, app: tauri::AppHandle) -> Result<bool, String> {
+    // Under the end-to-end scenario nothing real is dragged: whoever uses the machine meanwhile may be holding the button.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AMARRE_E2E").is_some() {
+        return Ok(false);
+    }
+    let (done, result) = tokio::sync::oneshot::channel();
+    // OLE drag and drop belongs to the thread that owns the window; its loop keeps the interface alive meanwhile.
+    app.run_on_main_thread(move || {
+        let _ = done.send(drag::start(&paths));
+    })
+    .map_err(|error| error.to_string())?;
+    result.await.map_err(|error| error.to_string())?
+}
+
 /// `(bytes, files)` under a folder.
 #[tauri::command]
 async fn fs_size(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(u64, u64), String> {
@@ -553,6 +585,9 @@ pub fn run() {
     let store = windows_native_keyring_store::Store::new().expect("Windows Credential Manager unavailable");
     keyring_core::set_default_store(store);
 
+    // What earlier drags to Explorer downloaded on the way.
+    let _ = std::fs::remove_dir_all(drag_root());
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -587,6 +622,8 @@ pub fn run() {
             fs_rename,
             fs_delete,
             fs_size,
+            drag_folder,
+            drag_out,
             fs_chmod,
             transfer_start,
             transfer_cancel,

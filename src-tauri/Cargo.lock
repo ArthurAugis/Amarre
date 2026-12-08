@@ -137,6 +137,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-updater",
  "tokio",
+ "windows",
  "windows-native-keyring-store",
 ]
 
