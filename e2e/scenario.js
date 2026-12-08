@@ -268,14 +268,11 @@
       await until(label, () => outcome(leaf) !== "");
     };
 
-    $("#layout-columns").click();
-    const [remote, local] = leaves();
-    button(remote, "Files").click();
-    remote.querySelector('[aria-label="Files of Renamed test"]').click();
+    $("#sftp-tab").click();
+    $("#hosts .host-open").click();
+    const [local, remote] = leaves();
     await until("SFTP connected", () => remote.dataset.state === "connected" && names(remote) !== "");
     await check("SFTP opened on the user's folder", path(remote).value === "/home/test" && names(remote) === "site", `${path(remote).value} : ${names(remote)}`);
-    button(local, "Files").click();
-    local.querySelector('[aria-label="Local files"]').click();
     await until("local pane ready", () => local.dataset.state === "connected" && path(local).value !== "");
     const home = path(local).value;
     await check("local pane on the user folder (sandboxed)", home.endsWith("amarre-e2e\\home") && names(local) === ".ssh", `${home} : ${names(local)}`);
@@ -357,6 +354,7 @@
     await check("SFTP pane closed: no destination left", leaves().length === 1 && button(local, "Transfer").disabled);
     $(".tab-close").click();
     await check("file tab closed", $$(".tab").length === 0);
+    $("#home-tab").click();
 
     // --- export then import: the host and its password make the round trip through an encrypted file
     const exportDialog = $("#export-dialog");
@@ -567,15 +565,13 @@
     $("#home-tab").click();
     await check("back to Hosts: management and pencil are back", targets() === "ssh, test" && $("#hosts .host-edit") !== null && getComputedStyle($("#sidebar")).display !== "none", targets());
 
-    // --- SSH tab: terminal or files choice, server command history
+    // --- SSH tab: terminals only, server command history
     $(".host-open").click();
     await until("SSH tab open", () => $$(".tab").length === 1 && state(0) === "connected");
     await check("SSH tab labelled and shown with a terminal icon", kindOf($(".tab")) === '"SSH"' && !$(".tab-tile path").getAttribute("d").startsWith("M2 4a1"), kindOf($(".tab")));
     press(leaves()[0], "Split right");
     const sshCards = () => [...leaves()[1].querySelectorAll(".picker .pick")].map((node) => node.getAttribute("aria-label")).join();
-    await check("SSH tab: terminal offered by default", leaves()[1].querySelector(".segmented [aria-pressed=true]").textContent === "Terminal" && sshCards() === "Terminal on Renamed test", sshCards());
-    button(leaves()[1], "Files").click();
-    await check("SSH tab: switch to files", sshCards() === "Files of Renamed test,Local files", sshCards());
+    await check("SSH tab: terminals only, no switch to files", leaves()[1].querySelector(".segmented") === null && sshCards() === "Terminal on Renamed test", sshCards());
     press(leaves()[1], "Close pane");
     await check("no history outside an open terminal", leaves()[0].querySelector(".history") === null && !leaves()[0].querySelector(".leaf-history").hidden);
     press(leaves()[0], "Command history");
@@ -683,12 +679,9 @@
     $(".tab-close").click();
 
     // --- ".." row: goes up to the parent folder, absent at the root
-    $("#home-tab").click();
-    $(".host-open").click();
+    $("#sftp-tab").click();
+    $("#hosts .host-open").click();
     await until("tab for the .. row", () => $$(".tab").length === 1 && state(0) === "connected");
-    press(leaves()[0], "Split right");
-    button(leaves()[1], "Files").click();
-    leaves()[1].querySelector('[aria-label="Files of Renamed test"]').click();
     await until("files for the .. row", () => leaves()[1].dataset.state === "connected" && row(leaves()[1], "site"));
     const here = path(leaves()[1]).value;
     enter(leaves()[1], "site");
@@ -707,12 +700,9 @@
     await sleep(300);
 
     // --- drop from Windows: the Tauri event is replayed, the folder arrives in the targeted pane
-    $("#home-tab").click();
-    $(".host-open").click();
+    $("#sftp-tab").click();
+    $("#hosts .host-open").click();
     await until("tab for the drop", () => $$(".tab").length === 1 && state(0) === "connected");
-    press(leaves()[0], "Split right");
-    button(leaves()[1], "Files").click();
-    leaves()[1].querySelector('[aria-label="Files of Renamed test"]').click();
     await until("files for the drop", () => leaves()[1].dataset.state === "connected" && row(leaves()[1], "site"));
     const localHome = await call("fs_home", { fs: { kind: "local" } });
     await call("fs_mkdir", { fs: { kind: "local" }, path: localHome + "\\dropped" });
@@ -724,7 +714,7 @@
         event: "tauri://drag-drop",
         payload: { paths: [localHome + "\\dropped"], position: { x: x * devicePixelRatio, y: y * devicePixelRatio } },
       });
-    await dropAt(zone.left / 2, zone.top + zone.height / 2);
+    await dropAt(zone.left + zone.width / 2, 10);
     await sleep(600);
     await check("drop outside a file pane: nothing", !row(leaves()[1], "dropped"));
     await dropAt(zone.left + zone.width / 2, zone.top + zone.height / 2);
@@ -735,12 +725,9 @@
     await sleep(300);
 
     // --- right click in the files: create, rename, permissions, delete
-    $("#home-tab").click();
-    $(".host-open").click();
+    $("#sftp-tab").click();
+    $("#hosts .host-open").click();
     await until("tab for the right click", () => $$(".tab").length === 1 && state(0) === "connected");
-    press(leaves()[0], "Split right");
-    button(leaves()[1], "Files").click();
-    leaves()[1].querySelector('[aria-label="Files of Renamed test"]').click();
     await until("files for the right click", () => leaves()[1].dataset.state === "connected" && row(leaves()[1], "site"));
     const pane = leaves()[1];
     const items = () => $$("[role=menuitem]").map((item) => item.textContent).join("|");
@@ -887,10 +874,9 @@
     await until("tab to find again connected", () => $$(".tab").length === 1 && state(0) === "connected");
     type("remember");
     await until("echo before the shutdown", () => screen().includes("remember"));
-    press(leaves()[0], "Split right");
-    button(leaves()[1], "Files").click();
-    leaves()[1].querySelector('[aria-label="Files of Renamed test"]').click();
-    await until("files opened next to the terminal", () => leaves()[1].dataset.state === "connected" && row(leaves()[1], "site"));
+    $("#sftp-tab").click();
+    $("#hosts .host-open").click();
+    await until("files opened in a second tab", () => leaves()[1].dataset.state === "connected" && row(leaves()[1], "site"));
     enter(leaves()[1], "site");
     await until("remote folder open", () => path(leaves()[1]).value === "/home/test/site");
     menuOn($(".tab"), "Add to new group");
@@ -901,13 +887,13 @@
     const kept = JSON.parse(await call("session_load"));
     await check(
       "saved session: group, terminal and file folder, no secret",
-      kept.chunks.length === 1 && kept.chunks[0].group.name === "Kept" && kept.active === 0 && JSON.stringify(kept).includes('"path":"/home/test/site"') && !JSON.stringify(kept).includes("secret"),
+      kept.chunks.length === 2 && kept.active === 1 && kept.chunks[0].group.name === "Kept" && JSON.stringify(kept).includes('"path":"/home/test/site"') && !JSON.stringify(kept).includes("secret"),
       JSON.stringify(kept),
     );
   } catch (error) {
     await report(`FAIL ${error.message}`);
   }
-  await report(`ERREURS ${errors.length}`);
+  await report(`ERRORS ${errors.length}`);
   for (const line of errors) await report(`FAIL page: ${line}`);
   await report("DONE");
 })();

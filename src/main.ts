@@ -763,10 +763,10 @@ function paneName(pane: Pane): string {
   return pane.host ? `${pane.host.name}: files` : "Local files";
 }
 
-/** Empty pane: host cards. An SSH tab chooses between terminal and files; an SFTP tab only has files. */
-function showPicker(pane: Pane, mode: "terminal" | "files" = pane.tab.kind === "sftp" ? "files" : "terminal"): void {
+/** Empty pane: host cards. An SSH tab opens terminals, an SFTP tab opens files. */
+function showPicker(pane: Pane): void {
   pane.title.textContent = "New pane";
-  const files = mode === "files";
+  const files = pane.tab.kind === "sftp";
   const card = (label: string, glyph: "server" | "folder", color: string, name: string, detail: string, onclick: () => void) =>
     el(
       "button",
@@ -783,13 +783,10 @@ function showPicker(pane: Pane, mode: "terminal" | "files" = pane.tab.kind === "
         : card(`Terminal on ${host.name}`, "server", host.color, host.name, `ssh, ${host.user}`, () => startTerminal(pane, host)),
     );
   if (files) cards.push(card("Local files", "folder", "grey", "Local files", "this computer", () => startFiles(pane, null)));
-  const choice = (label: string, value: "terminal" | "files") =>
-    el("button", { type: "button", textContent: label, ariaPressed: String(mode === value), onclick: () => showPicker(pane, value) });
   pane.body.replaceChildren(
     el(
       "div",
       { className: "picker" },
-      ...(pane.tab.kind === "sftp" ? [] : [el("div", { className: "segmented", role: "group", ariaLabel: "What to open" }, choice("Terminal", "terminal"), choice("Files", "files"))]),
       cards.length > 0 ? el("div", { className: "pick-grid" }, ...cards) : el("p", { className: "hint", textContent: "No hosts yet." }),
     ),
   );
