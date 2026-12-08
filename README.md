@@ -125,6 +125,12 @@ powershell -ExecutionPolicy Bypass -File e2e\run.ps1
 
 The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never touches your hosts, `known_hosts` or credentials. It launches the app twice to check that tabs and settings survive a restart.
 
+That scenario is Windows only. The Linux build has a shorter one, run in a container with a virtual screen and a GNOME Keyring, so that no Linux machine is needed: saving a host and its password, connecting, the local file pane, permissions and the trash.
+
+```powershell
+npm run build; docker run --rm -v "${PWD}:/app" -v amarre-target:/target -v amarre-cargo:/usr/local/cargo/registry rust:1-bookworm sh /app/e2e/linux.sh
+```
+
 ## Translations
 
 The interface is written in English. Every other language is one file, `src/locales/<code>.json`, that maps each English text to its translation. To add a language, German for example:
