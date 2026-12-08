@@ -244,7 +244,7 @@ pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Opt
         let name = format!("{}-{}", safe_name(&host.id), safe_name(&key.name));
         let file = keys_dir.join(name);
         std::fs::create_dir_all(keys_dir)
-            .and_then(|()| std::fs::write(&file, &key.content))
+            .and_then(|()| crate::hosts::write_private(&file, &key.content))
             .map_err(|error| ImportError::other(format!("Cannot write key: {error}")))?;
         host.auth = HostAuth::Key { path: file.to_string_lossy().into_owned() };
         keys += 1;

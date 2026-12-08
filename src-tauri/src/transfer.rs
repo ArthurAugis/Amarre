@@ -507,7 +507,7 @@ mod tests {
         put(dir.join("src/storage/app/public/logo.txt"), "logo");
         std::fs::create_dir_all(dir.join("src/public")).unwrap();
         // A junction needs no privilege: it is what an earlier download would have left.
-        junction::create(dir.join("src/storage/app/public"), dir.join("src/public/storage")).unwrap();
+        crate::fsys::link_dir(&dir.join("src/storage/app/public"), &dir.join("src/public/storage"));
 
         let report = local(&dir.join("src"), &dir.join("dst"), DEFAULTS).await;
         assert_eq!((report.copied, report.links.len(), report.ignored.len(), report.failed.len()), (1, 1, 0, 0), "{report:?}");
@@ -542,7 +542,9 @@ mod tests {
 
         // public/storage is recreated locally and leads to the copy of storage/app/public.
         assert_eq!(report.links.len(), 1, "{report:?}");
-        assert!(report.links[0].detail.ends_with("to ..\\storage\\app\\public"), "{:?}", report.links);
+        // Written with the separator of this computer: the link is created on its disk.
+        let target = ["..", "storage", "app", "public"].join(std::path::MAIN_SEPARATOR_STR);
+        assert!(report.links[0].detail.ends_with(&format!("to {target}")), "{:?}", report.links);
         assert_eq!(read(dir.join("site/public/storage/logo.txt")), "logo");
         assert_eq!(
             std::fs::canonicalize(dir.join("site/public/storage")).unwrap(),
@@ -630,7 +632,7 @@ mod tests {
         let dir = scratch("upload-link");
         put(dir.join("site/storage/app/public/logo.txt"), "logo");
         std::fs::create_dir_all(dir.join("site/public")).unwrap();
-        junction::create(dir.join("site/storage/app/public"), dir.join("site/public/storage")).unwrap();
+        crate::fsys::link_dir(&dir.join("site/storage/app/public"), &dir.join("site/public/storage"));
 
         let report = transfer(&Fs::Local, &server, text(&dir.join("site")), "/home/test/site".into(), DEFAULTS).await;
         assert_eq!((report.copied, report.links.len(), report.ignored.len(), report.failed.len()), (1, 1, 0, 0), "{report:?}");

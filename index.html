@@ -136,7 +136,7 @@
             </select>
           </label>
           <label class="wide" data-auth="password">Password <input id="f-password" type="password" /></label>
-          <p class="wide hint" data-auth="agent">The keys of the running agent are tried in turn: the OpenSSH Authentication Agent of Windows, or Pageant. Nothing is stored here.</p>
+          <p class="wide hint" data-auth="agent">The keys of the running agent are tried in turn: on Windows the OpenSSH Authentication Agent, or Pageant; on Linux the agent SSH_AUTH_SOCK names. Nothing is stored here.</p>
           <label class="wide" data-auth="key">
             Key
             <select id="f-key"></select>
@@ -150,7 +150,7 @@
           </label>
           <label class="wide" data-auth="key">Key passphrase <input id="f-passphrase" type="password" /></label>
         </div>
-        <p class="hint">The password and the passphrase are stored in Windows Credential Manager, never in a file.</p>
+        <p class="hint">The password and the passphrase are stored in the keyring of the system (Windows Credential Manager, Secret Service on Linux), never in a file.</p>
         <p id="form-error" role="alert"></p>
         <menu>
           <button id="delete-host" type="button" class="danger">Delete</button>

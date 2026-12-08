@@ -1,5 +1,6 @@
 mod bounds;
 mod bundle;
+#[cfg(windows)]
 mod drag;
 #[cfg(debug_assertions)]
 mod e2e;
@@ -526,13 +527,22 @@ async fn drag_out(paths: Vec<String>, app: tauri::AppHandle) -> Result<bool, Str
     if std::env::var_os("AMARRE_E2E").is_some() {
         return Ok(false);
     }
-    let (done, result) = tokio::sync::oneshot::channel();
-    // OLE drag and drop belongs to the thread that owns the window; its loop keeps the interface alive meanwhile.
-    app.run_on_main_thread(move || {
-        let _ = done.send(drag::start(&paths));
-    })
-    .map_err(|error| error.to_string())?;
-    result.await.map_err(|error| error.to_string())?
+    #[cfg(windows)]
+    {
+        let (done, result) = tokio::sync::oneshot::channel();
+        // OLE drag and drop belongs to the thread that owns the window; its loop keeps the interface alive meanwhile.
+        app.run_on_main_thread(move || {
+            let _ = done.send(drag::start(&paths));
+        })
+        .map_err(|error| error.to_string())?;
+        result.await.map_err(|error| error.to_string())?
+    }
+    // Limitation: files are dragged out of the window on Windows only; elsewhere, Transfer and the local pane do the job.
+    #[cfg(not(windows))]
+    {
+        let _ = (paths, app);
+        Err(String::from("Dragging files out of the window is only available on Windows: use Transfer"))
+    }
 }
 
 /// `(bytes, files)` under a folder.
@@ -723,7 +733,12 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Passwords and passphrases: Windows Credential Manager, or the Secret Service of the Linux desktop
+    // (GNOME Keyring, KWallet).
+    #[cfg(windows)]
     let store = windows_native_keyring_store::Store::new().expect("Windows Credential Manager unavailable");
+    #[cfg(target_os = "linux")]
+    let store = zbus_secret_service_keyring_store::Store::new().expect("Secret Service unavailable");
     keyring_core::set_default_store(store);
 
     // What earlier drags to Explorer downloaded on the way.

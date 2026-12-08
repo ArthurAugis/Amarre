@@ -71,10 +71,31 @@ impl Host {
     }
 }
 
+/// In `%APPDATA%\amarre` on Windows; elsewhere in `$XDG_CONFIG_HOME/amarre`, `~/.config/amarre` by default.
 pub fn default_file() -> Result<PathBuf, String> {
-    std::env::var_os("APPDATA")
-        .map(|dir| PathBuf::from(dir).join("amarre").join("hosts.json"))
-        .ok_or_else(|| String::from("APPDATA folder not found"))
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".config")));
+    base.map(|dir| dir.join("amarre").join("hosts.json")).ok_or_else(|| String::from("Configuration folder not found"))
+}
+
+/// Writes a file that holds a private key: readable by its owner only, where the system has such a notion.
+pub fn write_private(file: &Path, content: impl AsRef<[u8]>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut opened = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+        // The mode above only counts for a new file.
+        opened.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        opened.write_all(content.as_ref())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(file, content)
 }
 
 /// A missing file means an empty list; an unreadable file is an error,
@@ -153,7 +174,7 @@ pub fn remove(file: &Path, id: &str) -> Result<(), String> {
 }
 
 fn entry(id: &str) -> Result<Entry, String> {
-    Entry::new(SERVICE, id).map_err(|error| format!("Credential Manager: {error}"))
+    Entry::new(SERVICE, id).map_err(|error| format!("System keyring: {error}"))
 }
 
 /// The host's password, or its key's passphrase.
@@ -161,7 +182,7 @@ pub fn secret(id: &str) -> Result<Option<String>, String> {
     match entry(id)?.get_password() {
         Ok(secret) => Ok(Some(secret)),
         Err(KeyringError::NoEntry) => Ok(None),
-        Err(error) => Err(format!("Credential Manager: {error}")),
+        Err(error) => Err(format!("System keyring: {error}")),
     }
 }
 
@@ -171,7 +192,7 @@ pub fn set_secret(id: &str, secret: &str) -> Result<(), String> {
     let result = if secret.is_empty() { entry.delete_credential() } else { entry.set_password(secret) };
     match result {
         Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
-        Err(error) => Err(format!("Credential Manager: {error}")),
+        Err(error) => Err(format!("System keyring: {error}")),
     }
 }
 

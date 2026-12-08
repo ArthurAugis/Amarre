@@ -115,11 +115,17 @@ const COLUMNS: [string, SortKey][] = [
   [t("Permissions"), "mode"],
 ];
 
+/** The disk of this computer has drive letters and backslashes, or a single root and slashes. */
+const WINDOWS = navigator.userAgent.includes("Windows");
+const LOCAL_SEPARATOR = WINDOWS ? "\\" : "/";
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView {
   const local = options.host === null;
-  const separator = local ? "\\" : "/";
+  const separator = local ? LOCAL_SEPARATOR : "/";
+  /** Whether the files shown have POSIX permissions: on a server, and on this computer outside Windows. */
+  const posix = !local || !WINDOWS;
   let entries: Entry[] = [];
   let anchor = 0;
   let retry: { to: View; source: FsRef; pairs: [string, string][] } | null = null;
@@ -196,7 +202,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   };
   const removeButton = button(t("Delete"), () => remove());
   const remoteOnly = [button(t("Permissions"), chmod)];
-  for (const node of remoteOnly) node.hidden = local;
+  for (const node of remoteOnly) node.hidden = !posix;
 
   const root = el(
     "div",
@@ -235,7 +241,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   function parentOf(path: string): string {
     const trimmed = path.endsWith(separator) ? path.slice(0, -1) : path;
     const cut = trimmed.lastIndexOf(separator);
-    if (local) return cut < 0 ? "" : trimmed.slice(0, cut) + (cut === 2 ? separator : "");
+    // Above a drive: the list of the drives.
+    if (local && WINDOWS) return cut < 0 ? "" : trimmed.slice(0, cut) + (cut === 2 ? separator : "");
     return cut <= 0 ? "/" : trimmed.slice(0, cut);
   }
 
@@ -386,7 +393,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (clipboard) items.push([t("Paste"), paste]);
     if (entry?.kind === "dir" && count === 1) items.push([t("Calculate size"), () => measure(entry.name)]);
     if (count > 0) {
-      if (!local) items.push([t("Permissions"), chmod, { stays: true }]);
+      if (posix) items.push([t("Permissions"), chmod, { stays: true }]);
       items.push([
         count === 1 ? t("Delete") : t("Delete {0} items", count),
         async (item) => {
@@ -409,12 +416,13 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   // A data object rendered on drop (IDataObject with file contents) would remove that wait.
   async function dragOut(): Promise<void> {
     const names = [...selected];
-    if (names.length === 0 || view.fs === null || job !== null) return;
+    // Limitation: Windows only (see drag_out in lib.rs); elsewhere nothing is downloaded for a drop that cannot happen.
+    if (!WINDOWS || names.length === 0 || view.fs === null || job !== null) return;
     let paths = names.map((name) => view.join(name));
     try {
       if (!local) {
         const folder = await invoke<string>("drag_folder");
-        const there: View = { ...view, root: el("div"), label: t("the drop"), fs: { kind: "local" }, path: folder, join: (name) => `${folder}\\${name}` };
+        const there: View = { ...view, root: el("div"), label: t("the drop"), fs: { kind: "local" }, path: folder, join: (name) => `${folder}${LOCAL_SEPARATOR}${name}` };
         message.textContent = t("Downloading for the drop: keep the button down");
         await send(
           there,

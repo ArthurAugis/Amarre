@@ -1,6 +1,6 @@
 # Amarre
 
-A local-first SSH and SFTP client for Windows, built with Rust and Tauri 2.
+A local-first SSH and SFTP client for Windows and Linux, built with Rust and Tauri 2.
 
 No account, no cloud, no sync. Hosts, keys and settings stay on your machine, and they only leave it in a file you export yourself.
 
@@ -22,13 +22,13 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - SFTP and local file panes, side by side in the same tab
 - Recursive transfers between panes with progress, cancel, a report, and retry of failures
 - Conflict policy (overwrite, keep, overwrite if older) and symlink policy (recreate, copy contents, skip)
-- Drag and drop files and folders from Windows Explorer onto a remote pane, and from a pane out to Explorer
+- Drag and drop files and folders from the file manager onto a remote pane, and, on Windows, from a pane out to Explorer
 - Right-click menu: new file, new folder, rename, copy, cut and paste on the server itself, permissions, delete, folder size
 - Built-in editor for text files, local or remote: double-click, edit, Ctrl+S
 - Sort by name, size, date or permissions
 
 **Hosts and keys**
-- Login with the keys of a running SSH agent: the OpenSSH agent of Windows, or Pageant
+- Login with the keys of a running SSH agent: the OpenSSH agent of Windows or Pageant, `ssh-agent` on Linux
 - Jump hosts (`ssh -J`): a host can be reached through another one, itself through another
 - Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
 - Hosts as cards, with groups, colours and search; a host can be duplicated, password included
@@ -55,7 +55,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 
 ## Security
 
-- Passwords and key passphrases are stored in the Windows Credential Manager, never in configuration files.
+- Passwords and key passphrases are stored in the keyring of the system (Windows Credential Manager; on Linux the Secret Service: GNOME Keyring, KWallet), never in configuration files.
 - The server host key is checked on every connection against a `known_hosts` file. An unknown key is shown with its fingerprint and must be accepted; a changed key blocks the connection.
 - Export files that contain keys or passwords are always encrypted with a passphrase ([age](https://age-encryption.org)).
 - Besides the SSH connections you open, the app makes a single request: it asks this repository's GitHub releases whether a newer version exists. It sends nothing about you or your hosts, and can be turned off in Settings.
@@ -69,13 +69,16 @@ The installer is not code-signed, so Windows SmartScreen shows a warning on firs
 
 Requirements: Windows 10 or 11 with the WebView2 runtime (included in Windows 11).
 
+On Linux, the same page offers a `.deb` (Debian, Ubuntu), a `.rpm` (Fedora, openSUSE) and an AppImage, built on Ubuntu 22.04. Requirements: WebKitGTK 4.1, and a running Secret Service (GNOME Keyring or KWallet) to store passwords.
+
 ## Building from source
 
 Prerequisites:
 
-- [Rust](https://rustup.rs) (stable, MSVC toolchain)
+- [Rust](https://rustup.rs) (stable; MSVC toolchain on Windows)
 - [Node.js](https://nodejs.org) 20 or later
-- Microsoft C++ Build Tools
+- On Windows: Microsoft C++ Build Tools
+- On Linux (Debian, Ubuntu): `sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf build-essential`
 
 ```powershell
 npm install
@@ -97,6 +100,8 @@ Output:
 
 - `src-tauri\target\release\amarre.exe`
 - `src-tauri\target\release\bundle\nsis\Amarre_x.y.z_x64-setup.exe`
+
+On Linux, the same command with `--bundles deb,rpm,appimage` writes the packages under `src-tauri/target/release/bundle/`.
 
 ## Tests
 
@@ -140,13 +145,15 @@ After changing texts in the code, `npm run i18n` updates every locale file: new 
 
 ## Where data is stored
 
+On Windows. On Linux, `%APPDATA%\amarre` reads `$XDG_CONFIG_HOME/amarre` (`~/.config/amarre` by default) and `%USERPROFILE%` reads `~`.
+
 | Data | Location |
 | --- | --- |
 | Hosts | `%APPDATA%\amarre\hosts.json` |
 | Private keys | `%APPDATA%\amarre\keys\` |
 | Open tabs and groups of each window | `%APPDATA%\amarre\session.json` |
 | Place and size of the main window | `%APPDATA%\amarre\window.json` |
-| Passwords and passphrases | Windows Credential Manager |
+| Passwords and passphrases | Windows Credential Manager; Secret Service on Linux |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
 | Themes, interface size, terminal settings, snippets and tunnels | WebView local storage |
 
@@ -172,7 +179,7 @@ docs/screenshots/ Images of this README
 
 - Messages written by Windows or by the server (the reason of a refused connection, of a file error) are shown as received; file sizes and dates keep one format in every language.
 
-- Windows only.
+- Linux: files cannot be dragged out of the window; on Wayland the window does not come back at its place (the size does); only the AppImage updates itself from Settings. No macOS or mobile version.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Only the main window reopens where it was, with its size; the other windows reopen at the default place and size.

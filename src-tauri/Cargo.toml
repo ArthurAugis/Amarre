@@ -25,13 +25,20 @@ russh = "0.66.1"
 tokio = { version = "1.54.1", features = ["sync", "macros", "rt-multi-thread", "time", "fs", "io-util", "net"] }
 tauri-plugin-dialog = "2.9.0"
 keyring-core = "1.1.0"
-windows-native-keyring-store = "1.1.0"
 russh-sftp = "4.0.0"
-junction = "2.1.0"
 age = "0.13.0"
 getrandom = "0.4"
 tauri-plugin-updater = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1.0"
+junction = "2.1.0"
 windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# async-io rather than tokio: the store is called from inside the tokio runtime, where a second one cannot block.
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
+trash = "5"
 
 
 [dev-dependencies]

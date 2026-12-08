@@ -29,7 +29,16 @@ pub enum Auth {
 
 type Agent = keys::agent::client::AgentClient<Box<dyn keys::agent::client::AgentStream + Send + Unpin>>;
 
+/// The agent whose socket `SSH_AUTH_SOCK` names, as `ssh` does.
+#[cfg(not(windows))]
+async fn running_agent() -> Result<Agent, ConnectError> {
+    use keys::agent::client::AgentClient;
+    let agent = AgentClient::connect_env().await;
+    agent.map(AgentClient::dynamic).map_err(|_| ConnectError::other("No SSH agent is running: SSH_AUTH_SOCK names no agent that answers"))
+}
+
 /// The OpenSSH agent of Windows (or the pipe `SSH_AUTH_SOCK` names), failing that Pageant.
+#[cfg(windows)]
 async fn running_agent() -> Result<Agent, ConnectError> {
     use keys::agent::client::AgentClient;
     let pipe = std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| String::from(r"\\.\pipe\openssh-ssh-agent"));

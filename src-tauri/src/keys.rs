@@ -80,7 +80,7 @@ pub fn add(dir: &Path, name: &str, text: &str) -> Result<KeyInfo, String> {
     if file.exists() {
         return Err(format!("A key named {name} already exists"));
     }
-    std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, text)).map_err(|error| format!("Cannot write key: {error}"))?;
+    std::fs::create_dir_all(dir).and_then(|()| crate::hosts::write_private(&file, text)).map_err(|error| format!("Cannot write key: {error}"))?;
     info(&file).ok_or_else(|| String::from("Cannot read key"))
 }
 

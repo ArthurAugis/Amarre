@@ -1,7 +1,10 @@
 //! One set of operations for the local disk and for an SFTP server.
 //! The transfer engine and the file panes only know `Fs`.
 
-use std::path::{Component, Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::path::Path;
+#[cfg(windows)]
+use std::path::{Component, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -31,7 +34,7 @@ pub struct Meta {
     pub size: u64,
     /// Seconds since 1970.
     pub modified: Option<u64>,
-    /// POSIX permission bits; absent locally.
+    /// POSIX permission bits; absent on a Windows disk.
     pub mode: Option<u32>,
 }
 
@@ -86,7 +89,11 @@ fn local_meta(meta: &std::fs::Metadata) -> Meta {
         Kind::File
     };
     let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-    Meta { kind, size: meta.len(), modified: modified.map(|age| age.as_secs()), mode: None }
+    #[cfg(unix)]
+    let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
+    #[cfg(not(unix))]
+    let mode = None;
+    Meta { kind, size: meta.len(), modified: modified.map(|age| age.as_secs()), mode }
 }
 
 fn local_stat(result: std::io::Result<std::fs::Metadata>) -> Result<Option<Meta>, String> {
@@ -98,6 +105,7 @@ fn local_stat(result: std::io::Result<std::fs::Metadata>) -> Result<Option<Meta>
 }
 
 /// Resolves `..` without touching the disk.
+#[cfg(windows)]
 fn lexical(path: &Path) -> PathBuf {
     let mut clean = PathBuf::new();
     for part in path.components() {
@@ -115,7 +123,7 @@ fn lexical(path: &Path) -> PathBuf {
 impl Fs {
     pub fn separator(&self) -> &'static str {
         match self {
-            Fs::Local => "\\",
+            Fs::Local => std::path::MAIN_SEPARATOR_STR,
             Fs::Remote(_) => "/",
         }
     }
@@ -155,14 +163,16 @@ impl Fs {
         }
     }
 
-    /// Links are listed as links, not as their target. Locally, an empty path lists the drives.
+    /// Links are listed as links, not as their target. Locally, an empty path lists the drives (the root, off Windows).
     pub async fn list(&self, dir: &str) -> Result<Vec<Entry>, String> {
         match self {
-            Fs::Local if dir.is_empty() => Ok(('A'..='Z')
-                .map(|letter| format!("{letter}:\\"))
-                .filter(|drive| Path::new(drive).exists())
-                .map(|name| Entry { name, meta: Meta { kind: Kind::Dir, size: 0, modified: None, mode: None } })
-                .collect()),
+            Fs::Local if dir.is_empty() => {
+                #[cfg(windows)]
+                let roots = ('A'..='Z').map(|letter| format!("{letter}:\\")).filter(|drive| Path::new(drive).exists());
+                #[cfg(not(windows))]
+                let roots = std::iter::once(String::from("/"));
+                Ok(roots.map(|name| Entry { name, meta: Meta { kind: Kind::Dir, size: 0, modified: None, mode: None } }).collect())
+            }
             Fs::Local => {
                 let mut entries = Vec::new();
                 let mut reader = tokio::fs::read_dir(dir).await.map_err(text)?;
@@ -208,6 +218,7 @@ impl Fs {
     /// Creates `link` pointing to `target` (path relative to the link's folder). Returns the kind of link created.
     pub async fn make_link(&self, target: &str, link: &str, target_is_dir: bool) -> Result<&'static str, String> {
         match self {
+            #[cfg(windows)]
             Fs::Local => {
                 use std::os::windows::fs::{symlink_dir, symlink_file};
                 let created = if target_is_dir { symlink_dir(target, link) } else { symlink_file(target, link) };
@@ -221,6 +232,11 @@ impl Fs {
                     }
                     Err(error) => Err(format!("{error} (a link to a file requires Windows Developer Mode)")),
                 }
+            }
+            #[cfg(not(windows))]
+            Fs::Local => {
+                let _ = target_is_dir;
+                std::os::unix::fs::symlink(target, link).map(|()| "symbolic link").map_err(text)
             }
             Fs::Remote(remote) => {
                 // Note: OpenSSH argument order (target then link), the reverse of the SFTP standard.
@@ -329,9 +345,15 @@ impl Fs {
         }
     }
 
-    /// Remote only.
+    /// On a server, and on this computer when its disk has POSIX permissions.
     pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), String> {
         match self {
+            #[cfg(unix)]
+            Fs::Local => {
+                let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode & 0o7777);
+                tokio::fs::set_permissions(path, permissions).await.map_err(text)
+            }
+            #[cfg(not(unix))]
             Fs::Local => Err(String::from("POSIX permissions do not exist locally")),
             Fs::Remote(remote) => {
                 let attrs = FileAttributes { permissions: Some(mode & 0o7777), ..FileAttributes::empty() };
@@ -396,7 +418,14 @@ impl Fs {
     }
 }
 
+/// Sends a file or a folder of this computer to the trash of the desktop (freedesktop.org Trash).
+#[cfg(not(windows))]
+fn recycle(path: &str) -> Result<(), String> {
+    trash::delete(path).map_err(|error| format!("Cannot move to the trash: {error}"))
+}
+
 /// Sends a file or a folder of this computer to the Recycle Bin, without any window of the shell.
+#[cfg(windows)]
 // Limitation: what the bin cannot hold (network drive, item larger than the bin) is deleted for good, as the shell
 // does once its warning is accepted; that warning is not shown here.
 fn recycle(path: &str) -> Result<(), String> {
@@ -414,6 +443,15 @@ fn recycle(path: &str) -> Result<(), String> {
         return Err(format!("Cannot move to the Recycle Bin (shell error {code})"));
     }
     Ok(())
+}
+
+/// For the tests: a link to a folder that needs no privilege (a junction on Windows, a symbolic link elsewhere).
+#[cfg(test)]
+pub fn link_dir(target: &Path, link: &Path) {
+    #[cfg(windows)]
+    junction::create(target, link).unwrap();
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(target, link).unwrap();
 }
 
 #[cfg(test)]
@@ -455,7 +493,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("kept")).unwrap();
         std::fs::write(dir.join("gone/sub/file.txt"), "x").unwrap();
         std::fs::write(dir.join("kept/data.txt"), "x").unwrap();
-        junction::create(dir.join("kept"), dir.join("gone/link")).unwrap();
+        link_dir(&dir.join("kept"), &dir.join("gone/link"));
 
         // Measured before it goes: the two files of the tree, not what the link leads to.
         std::fs::write(dir.join("gone/top.txt"), "four").unwrap();
@@ -467,8 +505,8 @@ mod tests {
         // To the Recycle Bin (one small folder left there by each run): gone from here, what its link leads to stays.
         std::fs::create_dir_all(dir.join("binned")).unwrap();
         std::fs::write(dir.join("binned/file.txt"), "x").unwrap();
-        junction::create(dir.join("kept"), dir.join("binned/link")).unwrap();
-        junction::create(dir.join("kept"), dir.join("alone")).unwrap();
+        link_dir(&dir.join("kept"), &dir.join("binned/link"));
+        link_dir(&dir.join("kept"), &dir.join("alone"));
         Fs::Local.remove(&dir.join("binned").to_string_lossy()).await.unwrap();
         Fs::Local.remove(&dir.join("alone").to_string_lossy()).await.unwrap();
         Fs::Local.remove(&dir.join("absent").to_string_lossy()).await.unwrap();
