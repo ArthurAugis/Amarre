@@ -59,6 +59,16 @@ const LIGHT_ANSI = ansi(
   ...["#1565c0", "#1e7fd6", "#8e24aa", "#a33dbd", "#00798a", "#0a8fa0", "#6b7280", "#3d4450"],
 );
 const STORE = "amarre.settings";
+// Handled in main.ts (and the terminal search in its key handler).
+const SHORTCUTS = [
+  ["Ctrl+Shift+T", "New tab: back to the hosts, search focused"],
+  ["Ctrl+Tab", "Next tab"],
+  ["Ctrl+Shift+Tab", "Previous tab"],
+  ["Ctrl+Shift+D", "Split the pane to the right"],
+  ["Ctrl+Shift+E", "Split the pane down"],
+  ["Ctrl+Shift+W", "Close the pane (the tab, when it is the last one)"],
+  ["Ctrl+Shift+F", "Find in the terminal"],
+];
 
 interface Settings {
   theme: string;
@@ -362,6 +372,8 @@ function render(): void {
     segmented("Font size", SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
     el("p", { className: "setting-label", textContent: "Scrollback" }),
     segmented("Scrollback", SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
+    el("h2", { textContent: "Keyboard shortcuts" }),
+    el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
     ...updates(),
   );
 }

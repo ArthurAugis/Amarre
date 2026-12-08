@@ -1533,6 +1533,49 @@ function showHomeAs(mode: "ssh" | "sftp", section: "hosts" | "keys" | "settings"
 }
 
 homeTab.addEventListener("click", () => showHomeAs("ssh"));
+
+/** Next (1) or previous (-1) tab in the order of the bar, wrapping around. From the home page: the first or the last. */
+function cycleTab(step: 1 | -1): void {
+  const shown = [...tabBar.querySelectorAll<HTMLElement>(".tab")].filter((handle) => handle.offsetParent !== null);
+  if (shown.length === 0) return;
+  const at = home.hidden && active ? shown.indexOf(active.handle) : -1;
+  activate(tabByHandle.get(shown[at < 0 ? (step > 0 ? 0 : shown.length - 1) : (at + step + shown.length) % shown.length]) ?? null);
+}
+
+// Keyboard shortcuts, wherever the focus is. Ctrl+Shift and Ctrl+Tab: combinations a shell does not use.
+// Caught before the terminal, so that none of them reaches the server. The list shown in Settings is in settings.ts.
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (!event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
+    const key = event.key.toLowerCase();
+    const pane = home.hidden ? (active?.focused ?? null) : null;
+    const run =
+      key === "tab"
+        ? () => cycleTab(event.shiftKey ? -1 : 1)
+        : !event.shiftKey
+          ? null
+          : key === "t"
+            ? () => {
+                showHomeAs("ssh");
+                byId("search").focus();
+              }
+            : !pane
+              ? null
+              : key === "d"
+                ? () => splitPane(pane, "row")
+                : key === "e"
+                  ? () => splitPane(pane, "column")
+                  : key === "w"
+                    ? () => closePane(pane)
+                    : null;
+    if (!run) return;
+    event.preventDefault();
+    event.stopPropagation();
+    run();
+  },
+  true,
+);
 byId("sftp-tab").addEventListener("click", () => showHomeAs("sftp"));
 byId("win-min").addEventListener("click", () => getCurrentWindow().minimize());
 byId("win-max").addEventListener("click", () => getCurrentWindow().toggleMaximize());

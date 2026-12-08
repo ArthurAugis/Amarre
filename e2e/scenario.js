@@ -869,6 +869,32 @@
     $(".tab-select").click();
     await check("back to the session: still connected", $("#empty").hidden && state(0) === "connected");
 
+    // --- keyboard shortcuts: tabs and panes without the mouse, and nothing typed in the shell
+    const chord = (key, shift = true) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
+    const shellScreen = screen();
+    chord("D");
+    await check("Ctrl+Shift+D: split to the right", leaves().length === 2 && getComputedStyle(leaves()[0].parentElement).flexDirection === "row");
+    chord("W");
+    await check("Ctrl+Shift+W: focused pane closed", leaves().length === 1 && state(0) === "connected");
+    chord("E");
+    await check("Ctrl+Shift+E: split down", leaves().length === 2 && getComputedStyle(leaves()[0].parentElement).flexDirection === "column");
+    chord("W");
+    leaves()[0].querySelector(".xterm-helper-textarea").focus();
+    chord("T");
+    await check("Ctrl+Shift+T: hosts page, search focused", !$("#empty").hidden && !$("#hosts").hidden && document.activeElement === $("#search"));
+    $(".host-open").click();
+    await until("second tab for the shortcuts", () => $$(".tab").length === 2 && state(0) === "connected");
+    const activeTab = () => $$(".tab").findIndex((tab) => tab.classList.contains("active"));
+    chord("Tab", false);
+    const afterNext = activeTab();
+    chord("Tab", false);
+    const afterWrap = activeTab();
+    chord("Tab");
+    await check("Ctrl+Tab and Ctrl+Shift+Tab: next tab, wrapping, and back", afterNext === 0 && afterWrap === 1 && activeTab() === 0, `${afterNext} ${afterWrap} ${activeTab()}`);
+    $$(".tab-close")[1].click();
+    await sleep(300);
+    await check("shortcuts: nothing sent to the shell, one tab left", screen() === shellScreen && $$(".tab").length === 1 && state(0) === "connected");
+
     // --- search in the terminal: Ctrl+Shift+F or the pane button, matches counted and walked
     await check("search: button on a terminal pane, bar closed", !leaves()[0].querySelector(".leaf-find").hidden && $(".term-search") === null);
     leaves()[0].querySelector(".xterm-helper-textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", keyCode: 70, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));

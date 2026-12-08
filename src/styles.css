@@ -1725,6 +1725,26 @@ input.picker-hue {
   padding: 12px 0 0;
 }
 
+.shortcuts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 0;
+}
+
+.shortcuts dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+kbd {
+  padding: 3px 8px;
+  font: 12px var(--mono);
+  background: var(--surface);
+  border-radius: 5px;
+}
+
 .setting-label {
   margin: 14px 0 8px;
   color: var(--muted);
