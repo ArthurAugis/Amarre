@@ -74,6 +74,9 @@ interface View {
 }
 
 const views = new Set<View>();
+
+/** What "Copy" or "Cut" picked, for "Paste" in any file pane of this window. `host`: null for the local disk. */
+let clipboard: { fs: FsRef; host: string | null; paths: string[]; cut: boolean } | null = null;
 let nextJob = 1;
 /** Selection being dragged to another pane. */
 let dragged: { from: View; send(to: View): void } | null = null;
@@ -371,6 +374,11 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const items: MenuItem[] = [];
     if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
     if (count === 1) items.push(["Rename", rename, { stays: true }]);
+    if (count > 0) {
+      const pick = (cut: boolean) => () => (clipboard = { fs: view.fs!, host: options.host?.id ?? null, paths: [...selected].map((each) => view.join(each)), cut });
+      items.push(["Copy", pick(false)], ["Cut", pick(true)]);
+    }
+    if (clipboard) items.push(["Paste", paste]);
     if (entry?.kind === "dir" && count === 1) items.push(["Calculate size", () => measure(entry.name)]);
     if (count > 0) {
       if (!local) items.push(["Permissions", chmod, { stays: true }]);
@@ -386,6 +394,40 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     items.push(["New file", makeFile, { stays: true }], ["New folder", makeDir, { stays: true }], ["Refresh", () => load(view.path)]);
     contextMenu(event, items);
   });
+
+  /**
+   * Puts here what "Copy" or "Cut" picked. On the machine the files are on, a cut is a rename and a copy never
+   * leaves it for this disk; from another machine, only a copy is possible, as a transfer.
+   */
+  // Limitation: SFTP has no copy command, so the bytes of a remote copy still travel through this app. Run `cp` in a terminal for huge trees.
+  async function paste(): Promise<void> {
+    const clip = clipboard;
+    if (!clip || view.fs === null) return;
+    const here = (options.host?.id ?? null) === clip.host;
+    const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop()!;
+    if (clip.cut) {
+      if (!here) return void (message.textContent = "Cut and paste stays on one machine: use Copy, or Transfer");
+      clipboard = null;
+      return act(async () => {
+        for (const from of clip.paths) if (view.join(base(from)) !== from) await invoke("fs_rename", { fs: view.fs, from, to: view.join(base(from)) });
+      });
+    }
+    const taken = new Set(entries.map((entry) => entry.name));
+    const pairs = clip.paths.map((from): [string, string] => {
+      let name = base(from);
+      // Pasted where it already is: a copy beside the original, never over it.
+      if (here && view.join(name) === from) {
+        const dot = name.lastIndexOf(".");
+        const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+        for (let rank = 1; taken.has(name); rank++) name = `${stem} copy${rank > 1 ? ` ${rank}` : ""}${extension}`;
+        taken.add(name);
+      }
+      return [from, view.join(name)];
+    });
+    if (here && pairs.some(([from, to]) => to.startsWith(from + separator))) return void (message.textContent = "A folder cannot be copied into itself");
+    // On the same machine, through this pane's own connection: the pane the copy came from may be closed by now.
+    await send(view, pairs, here ? view.fs : clip.fs);
+  }
 
   /** Adds up a folder: the total replaces "folder" in its row until the list is loaded again. */
   async function measure(name: string): Promise<void> {

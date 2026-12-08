@@ -815,13 +815,29 @@
     answer(pane, "box");
     await until("folder created from the menu", () => row(pane, "box")?.dataset.kind === "dir");
     row(pane, "box").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
-    await check("right click on a folder: it is selected, full menu", row(pane, "box").ariaSelected === "true" && items() === "Open|Rename|Calculate size|Permissions|Delete|New file|New folder|Refresh", items());
+    await check("right click on a folder: it is selected, full menu", row(pane, "box").ariaSelected === "true" && items() === "Open|Rename|Copy|Cut|Calculate size|Permissions|Delete|New file|New folder|Refresh", items());
     $$("[role=menuitem]")[1].click();
     answer(pane, "crate");
     await until("renamed from the menu", () => row(pane, "crate") && !row(pane, "box"));
     menuOn(row(pane, "note.txt"), "Permissions");
     answer(pane, "600");
     await until("permissions changed from the menu", () => row(pane, "note.txt")?.lastElementChild.textContent === "-rw------- 600");
+    // Copy, cut and paste: on the server itself, without going through a second pane.
+    menuOn(row(pane, "note.txt"), "Copy");
+    menuOn(pane.querySelector(".files-list"), "Paste");
+    await until("copy pasted beside the original, under another name", () => row(pane, "note copy.txt"));
+    await check("copy on the server: original kept, report shown", row(pane, "note.txt") !== undefined && outcome(pane) === "Done: 1 file copied.", outcome(pane));
+    pane.querySelector(".files-report").hidden = true;
+    menuOn(row(pane, "note copy.txt"), "Cut");
+    enter(pane, "crate");
+    await until("in the folder to paste into", () => path(pane).value.endsWith("/crate"));
+    menuOn(pane.querySelector(".files-list"), "Paste");
+    await until("cut file moved into the folder", () => row(pane, "note copy.txt"));
+    goUp(pane);
+    await until("back from the folder", () => row(pane, "crate"));
+    pane.querySelector(".files-list").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+    await check("move on the server: gone from where it was, nothing left to paste", !row(pane, "note copy.txt") && items() === "New file|New folder|Refresh", items());
+    $("[role=menu]").remove();
     menuOn(row(pane, "note.txt"), "Delete");
     const beside = () => $(".flyout").getBoundingClientRect().left >= $("[role=menu]").getBoundingClientRect().right;
     await check(
