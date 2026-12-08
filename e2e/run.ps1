@@ -1,7 +1,7 @@
 # Runs the end-to-end scenario in the real Amarre window (debug build).
 # Sandboxed: hosts.json and known_hosts go to a temporary folder.
 # Only trace outside that folder: one Credential Manager entry, removed at the end.
-# Usage : powershell -ExecutionPolicy Bypass -File e2e\run.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File e2e\run.ps1
 
 $root = Split-Path $PSScriptRoot -Parent
 $manifest = Join-Path $root "src-tauri\Cargo.toml"
@@ -34,7 +34,7 @@ try {
 
         for ($i = 0; $i -lt 180; $i++) {
             Start-Sleep -Seconds 1
-            if ((Test-Path $log) -and (Select-String -Path $log -Pattern '^"FIN"$' -Quiet)) { break }
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern '^"DONE"$' -Quiet)) { break }
             if ($app.HasExited) { break }
         }
         if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
@@ -51,7 +51,7 @@ finally {
     if ($vite) { taskkill /T /F /PID $vite.Id | Out-Null }
 }
 
-$lines | Where-Object { $_ -notmatch '^(ID |FIN$)' }
+$lines | Where-Object { $_ -notmatch '^(ID |DONE$)' }
 
 # The test host's password must be in the real Credential Manager.
 $failed = @($lines | Where-Object { $_ -like "FAIL*" }).Count
@@ -60,11 +60,11 @@ if ($id) {
     $target = "$id.amarre"
     $stored = [bool](cmdkey /list:$target | Select-String -SimpleMatch $target)
     # Messages without accents: Windows PowerShell 5.1 reads this file as ANSI.
-    if ($stored) { "OK   secret dans le Gestionnaire d'identifiants Windows" }
-    else { "FAIL secret absent du Gestionnaire d'identifiants Windows"; $failed++ }
+    if ($stored) { "OK   secret in the Windows Credential Manager" }
+    else { "FAIL secret missing from the Windows Credential Manager"; $failed++ }
     cmdkey /delete:$target | Out-Null
 }
 
-if (@($lines | Where-Object { $_ -eq "FIN" }).Count -ne 2) { "FAIL un des deux scripts n'a pas atteint la ligne FIN"; $failed++ }
+if (@($lines | Where-Object { $_ -eq "DONE" }).Count -ne 2) { "FAIL one of the two scripts did not reach the DONE line"; $failed++ }
 "--- $(@($lines | Where-Object { $_ -like 'OK*' }).Count) OK, $failed FAIL"
 exit [int]($failed -gt 0)

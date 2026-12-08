@@ -93,7 +93,7 @@ pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>) -
                     let file = expand_home(path);
                     match std::fs::read_to_string(&file) {
                         Ok(content) => {
-                            let name = file.file_name().map_or_else(|| String::from("cle"), |name| name.to_string_lossy().into_owned());
+                            let name = file.file_name().map_or_else(|| String::from("key"), |name| name.to_string_lossy().into_owned());
                             bundle.keys.insert(host.id.clone(), KeyFile { name, content });
                         }
                         Err(error) => missing.push(format!("{}: key {path} not included ({error})", host.name)),
