@@ -142,6 +142,10 @@ fn ssh_attach(id: u32, on_event: Channel<InvokeResponseBody>, sessions: State<'_
 struct Moves {
     next_window: AtomicU32,
     pending: Mutex<HashMap<String, Vec<String>>>,
+    /// Open tabs of each window as it last reported them, by label: what `session.json` is written from.
+    saved: Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Saved tabs that a window reopened at launch has yet to take, by label.
+    restores: Mutex<HashMap<String, serde_json::Value>>,
 }
 
 #[derive(serde::Serialize)]
@@ -180,12 +184,9 @@ fn move_offer(label: String, payload: String, app: tauri::AppHandle, moves: Stat
     Ok(())
 }
 
-/// Opens a new window that starts with the tabs described by `payload`. `x`, `y`: logical position.
-#[tauri::command]
-async fn window_open(payload: String, x: Option<f64>, y: Option<f64>, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<String, String> {
-    let label = format!("w-{}", moves.next_window.fetch_add(1, Ordering::Relaxed) + 2);
-    moves.pending.lock().unwrap().entry(label.clone()).or_default().push(payload);
-    let mut builder = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+/// A secondary window. `x`, `y`: logical position.
+fn build_window(app: &tauri::AppHandle, label: &str, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
         .title("Amarre")
         .inner_size(1100.0, 700.0)
         .min_inner_size(760.0, 400.0)
@@ -193,30 +194,82 @@ async fn window_open(payload: String, x: Option<f64>, y: Option<f64>, app: tauri
     if let (Some(x), Some(y)) = (x, y) {
         builder = builder.position(x, y);
     }
-    let _window = builder.build().map_err(|error| {
-        moves.pending.lock().unwrap().remove(&label);
-        error.to_string()
-    })?;
+    let _window = builder.build().map_err(|error| error.to_string())?;
     #[cfg(debug_assertions)]
     e2e::inject_if_testing(_window);
+    Ok(())
+}
+
+fn next_label(moves: &Moves) -> String {
+    format!("w-{}", moves.next_window.fetch_add(1, Ordering::Relaxed) + 2)
+}
+
+/// Opens a new window that starts with the tabs described by `payload`. `x`, `y`: logical position.
+#[tauri::command]
+async fn window_open(payload: String, x: Option<f64>, y: Option<f64>, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<String, String> {
+    let label = next_label(&moves);
+    moves.pending.lock().unwrap().entry(label.clone()).or_default().push(payload);
+    build_window(&app, &label, x, y).inspect_err(|_| {
+        moves.pending.lock().unwrap().remove(&label);
+    })?;
     Ok(label)
 }
 
-/// Open tabs and groups of the main window, kept in `session.json` beside `hosts.json`.
+/// At launch: reopens a secondary window with the tabs it had (`state`, as it saved them).
+// Limitation: the window comes back at the default place and size, like the main one; save the bounds with the tabs if asked.
+#[tauri::command]
+async fn window_restore(state: String, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<(), String> {
+    let state: serde_json::Value = serde_json::from_str(&state).map_err(|error| error.to_string())?;
+    let label = next_label(&moves);
+    moves.restores.lock().unwrap().insert(label.clone(), state.clone());
+    // Known as saved at once: another window writing the file before this one is ready must not drop it.
+    moves.saved.lock().unwrap().insert(label.clone(), state);
+    build_window(&app, &label, None, None).inspect_err(|_| {
+        moves.restores.lock().unwrap().remove(&label);
+        moves.saved.lock().unwrap().remove(&label);
+    })
+}
+
+fn session_file() -> Result<std::path::PathBuf, String> {
+    Ok(hosts::default_file()?.with_file_name("session.json"))
+}
+
+/// Open tabs and groups of the calling window (`None`: it has nothing to find again), kept for the next launch in
+/// `session.json`, beside `hosts.json`: `{ "main": <tabs>, "others": [<tabs of each secondary window>] }`.
 /// It holds host identifiers, folders and layout: never a secret.
 #[tauri::command]
-fn session_save(state: String) -> Result<(), String> {
-    let file = hosts::default_file()?.with_file_name("session.json");
+fn session_save(state: Option<String>, window: tauri::Window, moves: State<'_, Moves>) -> Result<(), String> {
+    let mut saved = moves.saved.lock().unwrap();
+    match state {
+        Some(state) => saved.insert(window.label().to_string(), serde_json::from_str(&state).map_err(|error| error.to_string())?),
+        None => saved.remove(window.label()),
+    };
+    let others: Vec<&serde_json::Value> = saved.iter().filter(|(label, _)| label.as_str() != "main").map(|(_, tabs)| tabs).collect();
+    let content = serde_json::json!({ "main": saved.get("main"), "others": others }).to_string();
+    let file = session_file()?;
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        std::fs::write(&file, state)
+        std::fs::write(&file, content)
     };
     write().map_err(|error| format!("Cannot write session.json: {error}"))
 }
 
+/// What the calling window opens at launch, as `{ "own": <its tabs or null>, "others": [<tabs>] }`.
+/// The main window reads the file and gets `others`, the secondary windows to reopen with `window_restore`.
 #[tauri::command]
-fn session_load() -> Option<String> {
-    std::fs::read_to_string(hosts::default_file().ok()?.with_file_name("session.json")).ok()
+fn session_load(window: tauri::Window, moves: State<'_, Moves>) -> String {
+    if window.label() != "main" {
+        return serde_json::json!({ "own": moves.restores.lock().unwrap().remove(window.label()), "others": [] }).to_string();
+    }
+    let mut file: serde_json::Value =
+        session_file().ok().and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    // Before secondary windows were saved, the file was the main window's tabs alone.
+    let (own, others) = if file.get("chunks").is_some() { (file, serde_json::json!([])) } else { (file["main"].take(), file["others"].take()) };
+    if !own.is_null() {
+        // Kept if a secondary window writes the file before the main one has changed anything.
+        moves.saved.lock().unwrap().insert(String::from("main"), own.clone());
+    }
+    serde_json::json!({ "own": own, "others": if others.is_array() { others } else { serde_json::json!([]) } }).to_string()
 }
 
 /// What was sent to the calling window since it last asked.
@@ -512,6 +565,7 @@ pub fn run() {
             window_open,
             move_take,
             session_save,
+            window_restore,
             update_check,
             update_install,
             session_load,

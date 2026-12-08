@@ -1499,8 +1499,13 @@ async function sendTabs(moving: Tab[], target: string | null, at?: { x: number; 
     closeTab(tab);
   }
   refreshWindows();
-  // A secondary window left without tabs has no reason to stay.
-  if (tabs.length === 0 && getCurrentWindow().label !== "main") getCurrentWindow().close();
+  // A secondary window left without tabs has no reason to stay, nor to come back at the next launch.
+  if (tabs.length === 0 && !isMain) {
+    saving = false;
+    clearTimeout(saveTimer);
+    await saveNow(true);
+    getCurrentWindow().close();
+  }
 }
 
 /** Opens tabs described by another window, or by the saved session (`fresh`: terminals connect anew). */
@@ -1529,7 +1534,9 @@ async function adopt(): Promise<void> {
 
 // ------------------------------------------- session kept across restarts
 
-/** The main window's tabs: runs of neighbouring tabs sharing a group (or none), and the tab shown. */
+const isMain = getCurrentWindow().label === "main";
+
+/** A window's tabs: runs of neighbouring tabs sharing a group (or none), and the tab shown. */
 interface Saved {
   chunks: Moved[];
   active: number;
@@ -1551,22 +1558,24 @@ function snapshot(): Saved {
   return { chunks, active: active === null ? -1 : tabs.indexOf(active) };
 }
 
-const saveNow = () => invoke("session_save", { state: JSON.stringify(snapshot()) }).catch(() => {});
+/** `forget`: this window has nothing to find again at the next launch. */
+const saveNow = (forget = false) => invoke("session_save", { state: forget ? null : JSON.stringify(snapshot()) }).catch(() => {});
 
 /** Saved a moment after each change, not only on a clean exit: a killed app still finds its tabs again. */
 function saveSoon(): void {
   if (!saving) return;
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(saveNow, 400);
+  saveTimer = window.setTimeout(() => saveNow(!isMain && tabs.length === 0), 400);
 }
 
+/** At launch: this window's saved tabs, then (from the main window) the secondary windows that were open. */
 async function restore(): Promise<void> {
-  if (getCurrentWindow().label !== "main") return;
   try {
-    const state = JSON.parse((await invoke<string | null>("session_load")) ?? "null") as Saved | null;
-    for (const chunk of state?.chunks ?? []) openMoved(chunk, true);
+    const { own, others } = JSON.parse(await invoke<string>("session_load")) as { own: Saved | null; others: Saved[] };
+    for (const chunk of own?.chunks ?? []) openMoved(chunk, true);
     renderTabBar();
-    if (state && tabs[state.active]) activate(tabs[state.active]);
+    if (own && tabs[own.active]) activate(tabs[own.active]);
+    for (const other of others) if (other?.chunks?.length) invoke("window_restore", { state: JSON.stringify(other) }).catch(() => {});
   } catch {
     // Unreadable session file: start without tabs rather than not start.
   }
@@ -1722,7 +1731,9 @@ byId("win-max").addEventListener("click", () => getCurrentWindow().toggleMaximiz
 byId("win-close").addEventListener("click", async () => {
   if (saving) {
     clearTimeout(saveTimer);
-    await saveNow();
+    // The last window closing is the app quitting: its tabs come back. A secondary window closed while others stay is gone for good.
+    const last = (await invoke<WindowInfo[]>("windows_list")).length === 1;
+    await saveNow(!isMain && !last);
     saving = false;
   }
   // With several windows the app lives on: this window's sessions must not be left running.

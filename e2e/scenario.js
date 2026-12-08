@@ -60,6 +60,11 @@
     // A window opened by moving a tab replays this same script: it checks what it received,
     // types in the terminal, then sends the group back to the main window, which concludes the scenario.
     if (window.__TAURI_INTERNALS__.metadata.currentWindow.label !== "main") {
+      // Last section of the scenario: this window only has to hold its tab until the app is killed.
+      if (localStorage.getItem("e2e.phase") === "restart") {
+        await until("window 2, before the shutdown: file tab adopted", () => $$(".tab").length === 1 && leaves()[1]?.dataset.state === "connected");
+        return;
+      }
       await until("window 2: tab adopted", () => $$(".tab").length === 1 && state(0) === "connected");
       await until("window 2: output from before the move replayed", () => text(leaves()[0]).includes("before"));
       await check("window 2: group, layout and tab kind kept", $(".tab-group")?.textContent === "Prod" && leaves().length === 2 && leaves()[1].querySelector(".picker") !== null && getComputedStyle($(".tab-select"), "::before").content === '"SSH"');
@@ -73,6 +78,7 @@
       back.click();
       return;
     }
+    localStorage.removeItem("e2e.phase");
     await until("list loaded", () => $("#hosts").textContent !== "");
     await check("list empty at start", $("#hosts").textContent.startsWith("No hosts"));
     await check("welcome message", !$("#empty").hidden);
@@ -1056,7 +1062,7 @@
 
     // --- saved session: the app is killed right after, restart.js checks what it finds again
     await sleep(900);
-    await check("everything closed: saved session empty", JSON.parse(await call("session_load")).chunks.length === 0);
+    await check("everything closed: saved session empty", JSON.parse(await call("session_load")).own.chunks.length === 0);
     $("#home-tab").click();
     $(".host-open").click();
     await until("tab to find again connected", () => $$(".tab").length === 1 && state(0) === "connected");
@@ -1071,11 +1077,14 @@
     menuOn($(".tab-group"), "Rename group");
     $(".tab-group-name").value = "Kept";
     $(".tab-group-name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await sleep(900);
+    localStorage.setItem("e2e.phase", "restart");
+    menuOn($$(".tab")[1], "Send to new window");
+    await check("file tab sent to a second window", (await windowCount(2)) === 2 && $$(".tab").length === 1);
+    await sleep(1500);
     const kept = JSON.parse(await call("session_load"));
     await check(
-      "saved session: group, terminal and file folder, no secret",
-      kept.chunks.length === 2 && kept.active === 1 && kept.chunks[0].group.name === "Kept" && JSON.stringify(kept).includes('"path":"/home/test/site"') && !JSON.stringify(kept).includes("secret"),
+      "saved session: grouped terminal in the main window, file folder in the second one, no secret",
+      kept.own.chunks.length === 1 && kept.own.chunks[0].group.name === "Kept" && kept.others.length === 1 && JSON.stringify(kept.others[0]).includes('"path":"/home/test/site"') && !JSON.stringify(kept).includes("secret"),
       JSON.stringify(kept),
     );
   } catch (error) {
