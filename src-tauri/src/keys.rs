@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
-use russh::keys::{self, HashAlg, PrivateKey};
+use russh::keys::{self, HashAlg, PrivateKey, PublicKey};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -24,15 +24,27 @@ pub fn default_dir() -> Result<PathBuf, String> {
     crate::hosts::default_file().map(|file| file.with_file_name("keys"))
 }
 
-/// OpenSSH keys expose their public half even when encrypted; legacy PEM only when unencrypted.
+const PPK_HEADER: &str = "PuTTY-User-Key-File-";
+
+/// OpenSSH keys expose their public half even when encrypted; legacy PEM and PuTTY keys are read only when unencrypted.
 fn parse(text: &str) -> Option<PrivateKey> {
     PrivateKey::from_openssh(text).ok().or_else(|| keys::decode_secret_key(text, None).ok())
+}
+
+/// The public half of a PuTTY key, which stays in clear text even when the private half is encrypted.
+fn ppk_public(text: &str) -> Option<PublicKey> {
+    let mut lines = text.lines();
+    let (_, algorithm) = lines.next()?.strip_prefix(PPK_HEADER)?.split_once(": ")?;
+    let count: usize = lines.find_map(|line| line.strip_prefix("Public-Lines: "))?.trim().parse().ok()?;
+    let blob: String = lines.take(count).collect();
+    PublicKey::from_openssh(&format!("{algorithm} {blob}")).ok()
 }
 
 fn info(file: &Path) -> Option<KeyInfo> {
     let text = std::fs::read_to_string(file).ok()?;
     let key = parse(&text);
-    let public = key.as_ref().map(|key| key.public_key());
+    let public = key.as_ref().map(|key| key.public_key().clone()).or_else(|| ppk_public(&text));
+    let public = public.as_ref();
     Some(KeyInfo {
         name: file.file_name()?.to_string_lossy().into_owned(),
         path: file.to_string_lossy().into_owned(),
@@ -61,8 +73,8 @@ pub fn add(dir: &Path, name: &str, text: &str) -> Result<KeyInfo, String> {
         return Err(String::from("Key name required (letters, digits, dot, dash, underscore)"));
     }
     let text = format!("{}\n", text.trim().replace("\r\n", "\n"));
-    if parse(&text).is_none() && !text.contains("PRIVATE KEY-----") {
-        return Err(String::from("Not a private key: OpenSSH or PEM format expected"));
+    if parse(&text).is_none() && !text.contains("PRIVATE KEY-----") && ppk_public(&text).is_none() {
+        return Err(String::from("Not a private key: OpenSSH, PEM or PuTTY (.ppk) format expected"));
     }
     let file = dir.join(&name);
     if file.exists() {
@@ -124,6 +136,40 @@ mod tests {
         assert_eq!(names, ["other", "pasted", "prodkey"]);
         remove(&dir, "pasted").unwrap();
         assert_eq!(list(&dir).unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Public test keys of the ssh-key crate, written by puttygen. Same key twice; the passphrase of the second is "123".
+    const PPK: &str = "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: user@example.com\nPublic-Lines: 2\n\
+AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XF\nSqti\nPrivate-Lines: 1\n\
+AAAAILYGwiLRDBba4WxwpNRRc0cuxhfgXGVpINJuVsCPtZHt\n\
+Private-MAC: 94140d0344fad6aa1bf7b71e9c93db11ccac8a232f8a51e11c024869d608c82d\n";
+    const PPK_ENCRYPTED: &str = "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: aes256-cbc\nComment: user@example.com\nPublic-Lines: 2\n\
+AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XF\nSqti\nKey-Derivation: Argon2id\nArgon2-Memory: 8192\n\
+Argon2-Passes: 34\nArgon2-Parallelism: 1\nArgon2-Salt: 63d1d43f7bf7700720496646a2f5ec17\nPrivate-Lines: 1\n\
+DyWtExZ3dxFutnb12tIwXBC6kWdozrvP+r6faHKBGDb4+qEar9XBiC0BmGySMHUi\n\
+Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66\n";
+
+    #[test]
+    fn putty_keys_are_stored_as_they_are_and_usable_to_connect() {
+        let dir = std::env::temp_dir().join(format!("amarre-ppk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Pasted from Windows: the line endings do not matter.
+        let plain = add(&dir, "plain.ppk", &PPK.replace('\n', "\r\n")).unwrap();
+        assert!(plain.public.starts_with("ssh-ed25519 ") && plain.algorithm == "ssh-ed25519" && !plain.encrypted);
+        assert!(keys::load_secret_key(&plain.path, None).is_ok());
+
+        // Encrypted: the public half is still listed, the private one needs the passphrase.
+        let locked = add(&dir, "locked.ppk", PPK_ENCRYPTED).unwrap();
+        assert!(locked.encrypted);
+        assert_eq!(locked.fingerprint, plain.fingerprint);
+        assert!(keys::load_secret_key(&locked.path, None).is_err());
+        assert!(keys::load_secret_key(&locked.path, Some("wrong")).is_err());
+        let opened = keys::load_secret_key(&locked.path, Some("123")).unwrap();
+        assert_eq!(opened.public_key().fingerprint(HashAlg::Sha256).to_string(), plain.fingerprint);
+
+        assert!(add(&dir, "cut.ppk", "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

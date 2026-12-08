@@ -522,6 +522,13 @@
     $$("#keys .host-edit")[1].click();
     $$("#keys .host-edit")[1].click();
     await until("back to a single key", () => $$("#keys .host").length === 1);
+    // Public test key of the ssh-key crate, in PuTTY format.
+    addKey("putty", "paste", "PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\nComment: user@example.com\r\nPublic-Lines: 2\r\nAAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XF\r\nSqti\r\nPrivate-Lines: 1\r\nAAAAILYGwiLRDBba4WxwpNRRc0cuxhfgXGVpINJuVsCPtZHt\r\nPrivate-MAC: 94140d0344fad6aa1bf7b71e9c93db11ccac8a232f8a51e11c024869d608c82d\r\n");
+    await until("PuTTY key added", () => $$("#keys .host").length === 2);
+    await check("PuTTY .ppk key accepted and read", $$("#keys .host-target")[1].textContent === "ed25519, not assigned" && (await call("keys_list"))[1].public.startsWith("ssh-ed25519 "), $$("#keys .host-target")[1].textContent);
+    $$("#keys .host-edit")[1].click();
+    $$("#keys .host-edit")[1].click();
+    await until("PuTTY key deleted", () => $$("#keys .host").length === 1);
 
     $("#nav-hosts").click();
     editRow("Renamed test");

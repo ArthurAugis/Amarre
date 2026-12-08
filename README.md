@@ -29,7 +29,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 
 **Hosts and keys**
 - Hosts as cards, with groups, colours and search
-- Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys, assign them to hosts
+- Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Import from `~/.ssh/config`
 - Tunnels: local port forwarding (`ssh -L`) through a host, started and stopped from their own page
 - Encrypted export and import of hosts, keys, passwords and custom themes in a single file
@@ -144,7 +144,6 @@ docs/screenshots/ Images of this README
 ## Known limitations
 
 - Windows only.
-- PuTTY `.ppk` keys are not supported; convert them to OpenSSH format first.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import.
 - Windows reopen at the default place and size.
 - Tunnels are local forwards only (no `-R`, no `-D`), are not restarted at launch and are not part of the export.
