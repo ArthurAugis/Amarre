@@ -278,7 +278,7 @@
     await check("local pane on the user folder (sandboxed)", home.endsWith("amarre-e2e\\home") && names(local) === ".ssh", `${home} : ${names(local)}`);
     await check("titles of the file panes", remote.querySelector(".leaf-title").textContent === "Renamed test: files" && local.querySelector(".leaf-title").textContent === "Local files" && $(".tab-select").textContent.endsWith("+1"), $(".tab-select").textContent);
     await check("destination offered: the other pane", remote.querySelector(".files-transfer select").textContent.startsWith("To Local files") && !button(remote, "Transfer").disabled);
-    await check("no deletion or permissions locally", button(local, "Delete").hidden && button(local, "Permissions").hidden && !button(remote, "Delete").hidden);
+    await check("local pane: deletion offered, no permissions", !button(local, "Delete").hidden && button(local, "Permissions").hidden && !button(remote, "Permissions").hidden);
 
     // --- download of a Laravel project: the public/storage link blocks nothing
     select(remote, "site");
@@ -349,6 +349,14 @@
     window.dispatchEvent(new PointerEvent("pointerup", { clientX: spot.x + 40, clientY: spot.y + 60 }));
     await until("dragged file arrived", () => names(local) === ".ssh,site,.env");
     await check("drag and drop between panes", outcome(remote) === "Done: 1 file copied." && !document.body.classList.contains("dragging-files"), outcome(remote));
+
+    // --- local deletion: same two steps as on the server
+    select(local, ".env");
+    const localEraser = button(local, "Delete");
+    localEraser.click();
+    await check("local deletion: confirmation first", localEraser.textContent === "Confirm (1)" && names(local).includes(".env"));
+    localEraser.click();
+    await until("local file deleted", () => names(local) === ".ssh,site");
 
     press(remote, "Close pane");
     await check("SFTP pane closed: no destination left", leaves().length === 1 && button(local, "Transfer").disabled);

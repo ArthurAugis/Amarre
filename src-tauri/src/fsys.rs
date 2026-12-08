@@ -298,20 +298,46 @@ impl Fs {
         }
     }
 
-    /// Recursive deletion, remote only. A link is removed without its target being visited.
+    /// Recursive and permanent deletion (locally too: no Recycle Bin). A link is removed without its target being visited.
     pub async fn remove(&self, path: &str) -> Result<(), String> {
-        let Fs::Remote(remote) = self else {
-            return Err(String::from("Local deletion is disabled: use File Explorer"));
-        };
         let Some(meta) = self.lstat(path).await? else {
             return Ok(());
         };
-        if meta.kind != Kind::Dir {
-            return remote.sftp.remove_file(path).await.map_err(text);
+        match (meta.kind, self) {
+            (Kind::Symlink, _) => self.remove_link(path).await,
+            (Kind::File, Fs::Local) => tokio::fs::remove_file(path).await.map_err(text),
+            (Kind::File, Fs::Remote(remote)) => remote.sftp.remove_file(path).await.map_err(text),
+            (Kind::Dir, _) => {
+                for entry in self.list(path).await? {
+                    Box::pin(self.remove(&self.join(path, &entry.name))).await?;
+                }
+                match self {
+                    Fs::Local => tokio::fs::remove_dir(path).await.map_err(text),
+                    Fs::Remote(remote) => remote.sftp.remove_dir(path).await.map_err(text),
+                }
+            }
         }
-        for entry in self.list(path).await? {
-            Box::pin(self.remove(&self.join(path, &entry.name))).await?;
-        }
-        remote.sftp.remove_dir(path).await.map_err(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_removal_is_recursive_and_never_follows_a_link() {
+        let dir = std::env::temp_dir().join(format!("amarre-fsys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("gone/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("kept")).unwrap();
+        std::fs::write(dir.join("gone/sub/file.txt"), "x").unwrap();
+        std::fs::write(dir.join("kept/data.txt"), "x").unwrap();
+        junction::create(dir.join("kept"), dir.join("gone/link")).unwrap();
+
+        Fs::Local.remove(&dir.join("gone").to_string_lossy()).await.unwrap();
+
+        assert!(!dir.join("gone").exists());
+        assert!(dir.join("kept/data.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

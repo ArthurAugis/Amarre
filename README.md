@@ -140,7 +140,7 @@ docs/screenshots/ Images of this README
 - PuTTY `.ppk` keys are not supported; convert them to OpenSSH format first.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import.
 - Only the main window's tabs are restored at launch.
-- The local file pane cannot delete files or change permissions.
+- Deleting in the local file pane is permanent: files do not go to the Recycle Bin.
 - Custom themes are not part of the export file.
 
 ## Contributing

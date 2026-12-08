@@ -150,7 +150,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     return self;
   };
   const removeButton = button("Delete", () => remove());
-  const remoteOnly = [button("Permissions", chmod), removeButton];
+  const remoteOnly = [button("Permissions", chmod)];
   for (const node of remoteOnly) node.hidden = local;
 
   const root = el(
@@ -166,6 +166,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       button("New folder", makeDir),
       button("Rename", rename),
       ...remoteOnly,
+      removeButton,
     ),
     message,
     list,
@@ -330,8 +331,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const items: MenuItem[] = [];
     if (entry && entry.kind !== "file" && count === 1) items.push(["Open", () => load(view.join(entry.name))]);
     if (count === 1) items.push(["Rename", rename, { stays: true }]);
-    if (count > 0 && !local) {
-      items.push(["Permissions", chmod, { stays: true }]);
+    if (count > 0) {
+      if (!local) items.push(["Permissions", chmod, { stays: true }]);
       items.push([
         count === 1 ? "Delete" : `Delete ${count} items`,
         async (item) => {
