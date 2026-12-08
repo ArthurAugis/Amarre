@@ -1,3 +1,4 @@
+mod bounds;
 mod bundle;
 mod drag;
 #[cfg(debug_assertions)]
@@ -233,7 +234,7 @@ async fn window_open(payload: String, x: Option<f64>, y: Option<f64>, app: tauri
 }
 
 /// At launch: reopens a secondary window with the tabs it had (`state`, as it saved them).
-// Limitation: the window comes back at the default place and size, like the main one; save the bounds with the tabs if asked.
+// Limitation: the window comes back at the default place and size, unlike the main one; save the bounds with the tabs if asked.
 #[tauri::command]
 async fn window_restore(state: String, app: tauri::AppHandle, moves: State<'_, Moves>) -> Result<(), String> {
     let state: serde_json::Value = serde_json::from_str(&state).map_err(|error| error.to_string())?;
@@ -730,6 +731,12 @@ pub fn run() {
         .manage(Files::default())
         .manage(Moves::default())
         .manage(Tunnels::default())
+        .manage(bounds::Remembered::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                bounds::remember(window);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             hosts_list,
             host_save,
@@ -777,8 +784,9 @@ pub fn run() {
             bundle_import,
             ssh_config_import
         ]);
-    #[cfg(debug_assertions)]
     let builder = builder.setup(|app| {
+        bounds::restore(app);
+        #[cfg(debug_assertions)]
         e2e::install(app);
         Ok(())
     });

@@ -16,7 +16,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Keyboard shortcuts for tabs and splits, listed in Settings
 - Snippets: saved commands you can edit, typed at the prompt or run at once, in one terminal or in every terminal of the tab
 - Command history panel, including what you just ran in the open terminals: click a command to place it on the prompt, ready to run
-- Open tabs, groups, splits and folders are restored at the next launch, in every window
+- Open tabs, groups, splits and folders are restored at the next launch, in every window; the main window comes back at its place and size
 
 **Files**
 - SFTP and local file panes, side by side in the same tab
@@ -125,6 +125,7 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 | Hosts | `%APPDATA%\amarre\hosts.json` |
 | Private keys | `%APPDATA%\amarre\keys\` |
 | Open tabs and groups of each window | `%APPDATA%\amarre\session.json` |
+| Place and size of the main window | `%APPDATA%\amarre\window.json` |
 | Passwords and passphrases | Windows Credential Manager |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
 | Themes, interface size, terminal settings, snippets and tunnels | WebView local storage |
@@ -150,7 +151,7 @@ docs/screenshots/ Images of this README
 - Windows only.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
-- Windows reopen at the default place and size.
+- Only the main window reopens where it was, with its size; the other windows reopen at the default place and size.
 - A remote tunnel listens on the loopback address of the server and leads to this computer only; the SOCKS proxy speaks SOCKS5 without authentication.
 - Deleting in the local file pane sends to the Recycle Bin, except what the bin cannot hold (network drive, item too large), deleted for good without a warning. Deleting on a server is always permanent.
 

@@ -26,7 +26,13 @@ try {
     $env:USERPROFILE = Join-Path $sandbox "home"
     $env:APPDATA = Join-Path $sandbox "appdata"
     # Second launch: the app is killed after the scenario, then must find its tabs and groups again.
+    $bounds = Join-Path $sandbox "appdata\amarre\window.json"
     foreach ($script in "scenario.js", "restart.js") {
+        # The second launch finds its window as this file says, then maximizes it.
+        if ($script -eq "restart.js") {
+            New-Item -ItemType Directory -Force (Split-Path $bounds) | Out-Null
+            Set-Content $bounds '{"x":60,"y":40,"width":1180,"height":740,"maximized":false}' -Encoding ascii
+        }
         $env:AMARRE_E2E = Join-Path $PSScriptRoot $script
         $env:AMARRE_FAKE_UPDATE = "9.9.9"
         $env:AMARRE_NO_BIN = "1"
@@ -41,6 +47,10 @@ try {
         if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
         if (Test-Path $log) { $lines += @(Get-Content $log -Encoding UTF8 | ForEach-Object { $_.Trim('"') }) }
     }
+    # Maximized by restart.js: noted, with the place and size to come back to left as they were.
+    $kept = if (Test-Path $bounds) { Get-Content $bounds -Raw } else { "no file" }
+    if ($kept -match '"x":60,"y":40,"width":1180,"height":740,"maximized":true') { $lines += "OK   window state saved when it changes" }
+    else { $lines += "FAIL window state not saved: $kept" }
 }
 finally {
     $env:USERPROFILE = $saved.USERPROFILE

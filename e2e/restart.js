@@ -28,6 +28,12 @@
       return;
     }
     localStorage.removeItem("e2e.phase");
+    // Physical pixels, as window.json (written by run.ps1 before this launch) says.
+    const wide = Math.round(window.outerWidth * devicePixelRatio);
+    await check("restart: main window at the saved size", Math.abs(wide - 1180) <= 2 && Math.abs(Math.round(window.outerHeight * devicePixelRatio) - 740) <= 2, `${wide}x${Math.round(window.outerHeight * devicePixelRatio)}`);
+    $("#win-max").click();
+    await sleep(800);
+    await check("restart: main window maximized", window.outerWidth * devicePixelRatio > 1200, window.outerWidth);
     await check("restart: theme found again", document.documentElement.style.getPropertyValue("--bg") === "#0e1014");
     let started = [];
     for (let i = 0; i < 100 && started.length !== 1; i++) {
