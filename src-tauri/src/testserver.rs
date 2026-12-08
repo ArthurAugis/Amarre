@@ -122,6 +122,28 @@ impl server::Handler for Client {
         Ok(())
     }
 
+    /// Forwarding (`ssh -L`) without any outgoing connection: the channel names the destination asked for, then echoes.
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host_to_connect: &str,
+        port_to_connect: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        reply.accept().await;
+        let greeting = format!("{host_to_connect}:{port_to_connect}\n");
+        tokio::spawn(async move {
+            let (mut incoming, mut outgoing) = tokio::io::split(channel.into_stream());
+            if tokio::io::AsyncWriteExt::write_all(&mut outgoing, greeting.as_bytes()).await.is_ok() {
+                let _ = tokio::io::copy(&mut incoming, &mut outgoing).await;
+            }
+        });
+        Ok(())
+    }
+
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
         self.channels.remove(&channel);
         self.shells.push(channel);

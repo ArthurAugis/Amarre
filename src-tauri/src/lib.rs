@@ -11,6 +11,7 @@ mod sshconfig;
 #[cfg(debug_assertions)]
 pub mod testserver;
 mod transfer;
+mod tunnel;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -284,6 +285,60 @@ fn move_take(window: tauri::Window, moves: State<'_, Moves>) -> Vec<String> {
 async fn ssh_history(host_id: String) -> Result<Vec<String>, ConnectError> {
     let (target, known_hosts_file) = target_for(&host_id, None)?;
     Ok(history::parse(&ssh::exec(target, known_hosts_file, history::COMMAND).await?))
+}
+
+/// Running tunnels, by the identifier the interface gave them.
+#[derive(Default)]
+struct Tunnels(Mutex<HashMap<String, tokio::task::AbortHandle>>);
+
+/// Tells every window which tunnels run; `lost` names the one whose connection has just ended.
+fn tunnels_changed(app: &tauri::AppHandle, lost: Option<&str>) {
+    let running: Vec<String> = app.state::<Tunnels>().0.lock().unwrap().keys().cloned().collect();
+    let _ = app.emit("tunnels", serde_json::json!({ "running": running, "lost": lost }));
+}
+
+/// Local port forwarding (`ssh -L`), on a connection of its own. The host key must already be trusted.
+#[tauri::command]
+async fn tunnel_start(
+    id: String,
+    host_id: String,
+    local_port: u16,
+    remote_host: String,
+    remote_port: u16,
+    app: tauri::AppHandle,
+) -> Result<(), ConnectError> {
+    if app.state::<Tunnels>().0.lock().unwrap().contains_key(&id) {
+        return Ok(());
+    }
+    let (target, known_hosts_file) = target_for(&host_id, None)?;
+    let tunnel = tunnel::open(target, known_hosts_file, local_port).await?;
+    {
+        // The lock is held until the task is registered: it cannot remove itself before that.
+        let tunnels = app.state::<Tunnels>();
+        let mut running = tunnels.0.lock().unwrap();
+        let (app, ended) = (app.clone(), id.clone());
+        let task = tokio::spawn(async move {
+            tunnel.run(remote_host, remote_port).await;
+            app.state::<Tunnels>().0.lock().unwrap().remove(&ended);
+            tunnels_changed(&app, Some(&ended));
+        });
+        running.insert(id, task.abort_handle());
+    }
+    tunnels_changed(&app, None);
+    Ok(())
+}
+
+#[tauri::command]
+fn tunnel_stop(id: String, app: tauri::AppHandle) {
+    if let Some(task) = app.state::<Tunnels>().0.lock().unwrap().remove(&id) {
+        task.abort();
+    }
+    tunnels_changed(&app, None);
+}
+
+#[tauri::command]
+fn tunnel_running(tunnels: State<'_, Tunnels>) -> Vec<String> {
+    tunnels.0.lock().unwrap().keys().cloned().collect()
 }
 
 #[tauri::command]
@@ -628,12 +683,16 @@ pub fn run() {
         .manage(Arc::new(Sessions::default()))
         .manage(Files::default())
         .manage(Moves::default())
+        .manage(Tunnels::default())
         .invoke_handler(tauri::generate_handler![
             hosts_list,
             host_save,
             host_delete,
             ssh_connect,
             ssh_history,
+            tunnel_start,
+            tunnel_stop,
+            tunnel_running,
             ssh_attach,
             windows_list,
             move_offer,

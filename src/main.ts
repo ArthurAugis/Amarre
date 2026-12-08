@@ -9,6 +9,7 @@ import { Terminal } from "@xterm/xterm";
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
 import { type FilesView, mountFiles } from "./files";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
+import { mountTunnels } from "./tunnels";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -314,20 +315,25 @@ byId("key-form").addEventListener("submit", async (event) => {
   }
 });
 
-/** Sidebar: the home page shows the hosts, the keychain or the settings. */
-function showSection(section: "hosts" | "keys" | "settings"): void {
+/** Sidebar: the home page shows the hosts, the keychain, the tunnels or the settings. */
+type Section = "hosts" | "keys" | "tunnels" | "settings";
+const SECTIONS: Section[] = ["hosts", "keys", "tunnels", "settings"];
+function showSection(section: Section): void {
   const onKeys = section === "keys";
   hostList.hidden = byId("new-host").hidden = section !== "hosts";
   keyList.hidden = byId("new-key").hidden = !onKeys;
-  byId("settings").hidden = !(byId("home-bar").hidden = section === "settings");
-  for (const each of ["hosts", "keys", "settings"]) byId(`nav-${each}`).toggleAttribute("aria-current", each === section);
+  byId("settings").hidden = section !== "settings";
+  byId("tunnels").hidden = section !== "tunnels";
+  byId("home-bar").hidden = section === "settings" || section === "tunnels";
+  for (const each of SECTIONS) byId(`nav-${each}`).toggleAttribute("aria-current", each === section);
   search.placeholder = onKeys ? "Search keys" : "Search hosts, addresses, groups";
   search.value = "";
   renderHosts();
   renderKeys();
+  renderTunnels();
 }
 
-for (const section of ["hosts", "keys", "settings"] as const) byId(`nav-${section}`).addEventListener("click", () => showHomeAs("ssh", section));
+for (const section of SECTIONS) byId(`nav-${section}`).addEventListener("click", () => showHomeAs("ssh", section));
 
 // The sidebar stays beside sessions too; the menu button of the title bar hides it, and the choice is kept.
 const sidebar = byId("sidebar");
@@ -341,6 +347,7 @@ function showSidebar(shown: boolean): void {
 menuToggle.addEventListener("click", () => showSidebar(sidebar.hidden !== false));
 showSidebar(localStorage.getItem("amarre.sidebar") !== "hidden");
 mountSettings(byId("settings"));
+const renderTunnels = mountTunnels(byId("tunnels"), byId("tunnel-count"), () => hosts, (error) => describe(error as ConnectError));
 
 // ------------------------------------------------------------ host form
 
@@ -1674,7 +1681,7 @@ function openLocalFiles(): void {
 }
 
 /** Hosts and SFTP share the home page; only what a click on a host opens differs. Nothing opens until then. */
-function showHomeAs(mode: "ssh" | "sftp", section: "hosts" | "keys" | "settings" = "hosts"): void {
+function showHomeAs(mode: "ssh" | "sftp", section: Section = "hosts"): void {
   homeMode = mode;
   home.dataset.mode = mode;
   showSection(section);

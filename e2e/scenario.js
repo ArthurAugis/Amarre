@@ -959,6 +959,45 @@
     $("#nav-hosts").click();
     await check("back to the hosts", $("#settings").hidden && !$("#home-bar").hidden && !$("#hosts").hidden);
 
+    // --- tunnels: a local port forwarded through a host, started, refused when the port is taken, stopped, deleted
+    localStorage.removeItem("amarre.tunnels");
+    $("#nav-tunnels").click();
+    await check("tunnels page in place of the hosts", !$("#tunnels").hidden && $("#home-bar").hidden && $("#hosts").hidden && $("#nav-tunnels").hasAttribute("aria-current"));
+    const tunnelForm = $(".tunnel-add");
+    const [tunnelPort, tunnelTarget, tunnelTargetPort] = tunnelForm.querySelectorAll("input");
+    const tunnelRows = () => $$(".tunnel");
+    const addTunnel = (targetPort) => {
+      tunnelPort.value = "47615";
+      tunnelTargetPort.value = targetPort;
+      tunnelForm.requestSubmit();
+    };
+    await check("tunnel form: a host to go through, localhost as the destination", tunnelForm.querySelector("select").options.length > 0 && tunnelTarget.value === "localhost" && tunnelRows().length === 0);
+    tunnelForm.requestSubmit();
+    await check("tunnel form: no tunnel without a port", tunnelRows().length === 0);
+    addTunnel("5432");
+    await check("tunnel added, stopped", tunnelRows().length === 1 && ["localhost:47615", "to localhost:5432", "stopped"].every((part) => tunnelRows()[0].textContent.includes(part)), tunnelRows()[0]?.textContent);
+    button(tunnelRows()[0], "Start").click();
+    await until("tunnel running", () => tunnelRows()[0].textContent.includes("running"));
+    await check("running tunnel counted in the sidebar", $("#tunnel-count").textContent === "1" && (await call("tunnel_running")).length === 1);
+    addTunnel("80");
+    button(tunnelRows()[1], "Start").click();
+    await until("taken port reported", () => $("#tunnels [role=alert]").textContent !== "");
+    await check("a local port already taken is reported", $("#tunnels [role=alert]").textContent.includes("Cannot listen on local port 47615") && tunnelRows()[1].textContent.includes("stopped"), $("#tunnels [role=alert]").textContent);
+    button(tunnelRows()[0], "Stop").click();
+    await until("tunnel stopped", () => tunnelRows()[0].textContent.includes("stopped"));
+    await check("stopped tunnel no longer counted", $("#tunnel-count").textContent === "" && (await call("tunnel_running")).length === 0);
+    while (tunnelRows().length > 0) {
+      const left = tunnelRows().length;
+      const cross = tunnelRows()[0].querySelector(".icon");
+      cross.click();
+      await check("tunnel deletion asks for a second click", tunnelRows().length === left && cross.classList.contains("confirm"));
+      cross.click();
+      await until("tunnel deleted", () => tunnelRows().length < left);
+    }
+    await check("tunnels deleted", localStorage.getItem("amarre.tunnels") === "[]");
+    $("#nav-hosts").click();
+    await check("back to the hosts from the tunnels", $("#tunnels").hidden && !$("#home-bar").hidden && !$("#hosts").hidden);
+
     // --- sidebar: present next to the sessions, hideable with the title bar button
     $("#home-tab").click();
     $(".host-open").click();

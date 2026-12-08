@@ -441,6 +441,7 @@ button.nav-item:hover {
 
 #hosts,
 #keys,
+#tunnels,
 #settings {
   flex: 1;
   padding: 6px 30px 30px;
@@ -449,6 +450,7 @@ button.nav-item:hover {
 
 #hosts h2,
 #keys h2,
+#tunnels h2,
 #settings h2 {
   margin: 24px 0 12px;
   font-size: 13px;
@@ -457,6 +459,7 @@ button.nav-item:hover {
 
 #hosts h2:first-child,
 #keys h2:first-child,
+#tunnels h2:first-child,
 #settings h2:first-child {
   margin-top: 18px;
 }
@@ -1377,8 +1380,37 @@ dialog menu {
   pointer-events: none;
 }
 
-.key .host-open {
+.key .host-open,
+.tunnel .host-open {
   cursor: default;
+}
+
+/* ---- tunnels ---- */
+
+#tunnels > .hint {
+  padding: 0 0 12px;
+}
+
+#tunnels > .hint:empty {
+  display: none;
+}
+
+.tunnel {
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+}
+
+.tunnel-toggle {
+  height: 28px;
+}
+
+.tunnel-add {
+  max-width: 460px;
+  margin: 0;
+  padding: 14px;
+  background: var(--surface);
+  border-radius: 10px;
 }
 
 .icon.confirm {
@@ -2018,6 +2050,7 @@ body {
 
   #hosts,
   #keys,
+  #tunnels,
   #settings {
     padding-inline: 16px;
   }

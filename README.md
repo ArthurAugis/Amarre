@@ -31,6 +31,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Hosts as cards, with groups, colours and search
 - Keychain: generate Ed25519 keys, paste or import existing private keys, assign them to hosts
 - Import from `~/.ssh/config`
+- Tunnels: local port forwarding (`ssh -L`) through a host, started and stopped from their own page
 - Encrypted export and import of hosts, keys, passwords and custom themes in a single file
 
 **Interface**
@@ -122,7 +123,7 @@ The scenario runs in a sandbox: its own `USERPROFILE` and `APPDATA`, so it never
 | Open tabs and groups of each window | `%APPDATA%\amarre\session.json` |
 | Passwords and passphrases | Windows Credential Manager |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
-| Themes, interface size, terminal settings and snippets | WebView local storage |
+| Themes, interface size, terminal settings, snippets and tunnels | WebView local storage |
 
 ## Tech stack
 
@@ -147,6 +148,7 @@ docs/screenshots/ Images of this README
 - PuTTY `.ppk` keys are not supported; convert them to OpenSSH format first.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import.
 - Windows reopen at the default place and size.
+- Tunnels are local forwards only (no `-R`, no `-D`), are not restarted at launch and are not part of the export.
 - Deleting in the local file pane is permanent: files do not go to the Recycle Bin.
 
 ## Contributing
