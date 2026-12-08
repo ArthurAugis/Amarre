@@ -35,7 +35,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Authorise a key on a host in one click, like `ssh-copy-id`
 - Import from `~/.ssh/config`
-- Tunnels through a host: local (`ssh -L`), remote (`ssh -R`) and SOCKS proxy (`ssh -D`), started by hand or with the app
+- Tunnels through a host: local (`ssh -L`), remote (`ssh -R`) and SOCKS proxy (`ssh -D`), started by hand or with the app; like a terminal, they ask before trusting a new host and pass on the codes its login asks for, and so do the history and the key deployment
 - Encrypted export and import of hosts, keys, passwords, custom themes, snippets and tunnels in a single file
 
 **Interface**

@@ -297,8 +297,8 @@ fn move_take(window: tauri::Window, moves: State<'_, Moves>) -> Vec<String> {
 
 /// Past commands of the host's account, most recent first. Read-only, on a connection of its own.
 #[tauri::command]
-async fn ssh_history(host_id: String) -> Result<Vec<String>, ConnectError> {
-    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
+async fn ssh_history(host_id: String, trust_fingerprint: Option<String>, answers: Option<Vec<String>>) -> Result<Vec<String>, ConnectError> {
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers.unwrap_or_default())?;
     Ok(history::parse(&ssh::exec(target, known_hosts_file, history::COMMAND).await?))
 }
 
@@ -324,6 +324,8 @@ async fn tunnel_start(
     local_port: u16,
     remote_host: String,
     remote_port: u16,
+    trust_fingerprint: Option<String>,
+    answers: Option<Vec<String>>,
     app: tauri::AppHandle,
 ) -> Result<(), ConnectError> {
     let kind = match kind.as_deref() {
@@ -334,7 +336,7 @@ async fn tunnel_start(
     if app.state::<Tunnels>().0.lock().unwrap().contains_key(&id) {
         return Ok(());
     }
-    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers.unwrap_or_default())?;
     let tunnel = tunnel::open(target, known_hosts_file, local_port, kind).await?;
     {
         // The lock is held until the task is registered: it cannot remove itself before that.
@@ -584,11 +586,11 @@ fn key_generate(name: String, passphrase: String) -> Result<keys::KeyInfo, Strin
 
 /// Authorises a key of the keychain on a host, with the host's current login. `true`: added; `false`: it was already there.
 #[tauri::command]
-async fn key_deploy(name: String, host_id: String) -> Result<bool, ConnectError> {
+async fn key_deploy(name: String, host_id: String, trust_fingerprint: Option<String>, answers: Option<Vec<String>>) -> Result<bool, ConnectError> {
     let keys = keys::default_dir().and_then(|dir| keys::list(&dir)).map_err(ConnectError::other)?;
     let key = keys.into_iter().find(|key| key.name == name).ok_or_else(|| ConnectError::other("Key not found"))?;
     let command = keys::deploy_command(&key.public, &key.name).map_err(ConnectError::other)?;
-    let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
+    let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers.unwrap_or_default())?;
     let output = ssh::exec(target, known_hosts_file, &command).await?;
     match String::from_utf8_lossy(&output).trim() {
         "added" => Ok(true),

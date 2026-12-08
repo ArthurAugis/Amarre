@@ -9,7 +9,7 @@ import { Terminal } from "@xterm/xterm";
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
 import { type FilesView, mountFiles } from "./files";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
-import { importTunnels, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
+import { importTunnels, type Login, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string } | { kind: "agent" };
 
@@ -241,7 +241,7 @@ function keyRow(key: KeyInfo): HTMLElement {
             host.name,
             async () => {
               try {
-                const added = await invoke<boolean>("key_deploy", { name: key.name, hostId: host.id });
+                const added = await withLogin(host.id, (login) => invoke<boolean>("key_deploy", { name: key.name, hostId: host.id, ...login }));
                 keysNote = added ? `${key.name} is now authorised on ${host.name}.` : `${key.name} was already authorised on ${host.name}.`;
               } catch (error) {
                 keysError = `${host.name}: ${describe(error as ConnectError)}`;
@@ -392,6 +392,7 @@ const renderTunnels = mountTunnels(
   () => hosts,
   (error) => describe(error as ConnectError),
   getCurrentWindow().label === "main",
+  (hostId, attempt) => withLogin(hostId, attempt),
 );
 
 // ------------------------------------------------------------ host form
@@ -701,6 +702,32 @@ function askQuestions(host: Host, asked: Extract<ConnectError, { kind: "interact
   );
   trustQueue = answer;
   return answer;
+}
+
+/**
+ * A connection made outside a terminal (tunnel, history, key deployment): asks to trust the host
+ * and passes on the questions of its login, as a terminal does, then tries again.
+ */
+async function withLogin<T>(hostId: string, attempt: (login: Login) => Promise<T>): Promise<T> {
+  const host = hosts.find((each) => each.id === hostId);
+  const login: Login = { trustFingerprint: null, answers: [] };
+  for (;;) {
+    try {
+      return await attempt(login);
+    } catch (caught) {
+      const error = caught as ConnectError;
+      if (!host || typeof error === "string") throw error;
+      if (error.kind === "unknownHost" && (await askTrust(host, error.fingerprint, error.address))) {
+        login.trustFingerprint = error.fingerprint;
+      } else if (error.kind === "interactive") {
+        const more = await askQuestions(host, error);
+        if (more === null) throw error;
+        login.answers.push(...more);
+      } else {
+        throw error;
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- panes
@@ -1098,7 +1125,7 @@ async function toggleHistory(pane: Pane): Promise<void> {
   panel.addEventListener("typed", render);
   render();
   try {
-    commands = await invoke<string[]>("ssh_history", { hostId });
+    commands = await withLogin(hostId, (login) => invoke<string[]>("ssh_history", { hostId, ...login }));
     note = "";
   } catch (error) {
     // The commands of this window stay available without the remote file.

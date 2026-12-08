@@ -55,9 +55,16 @@ export function importTunnels(incoming: Tunnel[]): number {
   return incoming.length;
 }
 
+/** What a connection is tried again with, once the user trusted the host or answered its questions. */
+export interface Login {
+  trustFingerprint: string | null;
+  answers: string[];
+}
+
 /**
  * Builds the page in `root`; returns what redraws it (the hosts changed, the page is shown).
  * `autoStart`: this window starts the tunnels marked for it (one window only must, the main one).
+ * `login`: runs a connection to a host, asking the user what the host requires (trust, codes).
  */
 export function mountTunnels(
   root: HTMLElement,
@@ -65,6 +72,7 @@ export function mountTunnels(
   hosts: () => HostRef[],
   describe: (error: unknown) => string,
   autoStart: boolean,
+  login: <T>(hostId: string, attempt: (login: Login) => Promise<T>) => Promise<T>,
 ): () => void {
   let running = new Set<string>();
   const starting = new Set<string>();
@@ -130,14 +138,15 @@ export function mountTunnels(
   /** The port a tunnel is known by: the one that listens. */
   const listening = (tunnel: Tunnel) => (tunnel.kind === "remote" ? tunnel.remotePort : tunnel.localPort);
 
-  async function start(tunnel: Tunnel): Promise<void> {
+  /** `asking`: false for the tunnels started with the app, which must not open a dialog nobody asked for. */
+  async function start(tunnel: Tunnel, asking = true): Promise<void> {
     starting.add(tunnel.id);
     render();
+    const run = (extra?: Login) => invoke<void>("tunnel_start", { ...tunnel, ...extra });
     try {
-      await invoke("tunnel_start", { ...tunnel });
+      await (asking ? login(tunnel.hostId, run) : run());
     } catch (error) {
-      const reason = (error as { kind?: string }).kind === "unknownHost" ? "host not trusted yet. Open a terminal on it once, then start the tunnel" : describe(error);
-      message.textContent = `Port ${listening(tunnel)}: ${reason}.`;
+      message.textContent = `Port ${listening(tunnel)}: ${describe(error)}.`;
     }
     starting.delete(tunnel.id);
     render();
@@ -231,7 +240,7 @@ export function mountTunnels(
   invoke<string[]>("tunnel_running").then((ids) => {
     running = new Set(ids);
     render();
-    if (autoStart) for (const tunnel of stored()) if (tunnel.auto && !running.has(tunnel.id)) start(tunnel);
+    if (autoStart) for (const tunnel of stored()) if (tunnel.auto && !running.has(tunnel.id)) start(tunnel, false);
   });
   render();
   return render;
