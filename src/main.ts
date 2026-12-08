@@ -8,7 +8,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton } from "./dom";
 import { type FilesView, mountFiles } from "./files";
-import { customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
+import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -51,6 +51,8 @@ interface Pane {
   observer: ResizeObserver | null;
   /** Opens the search bar of the terminal, when there is one. */
   find: (() => void) | null;
+  /** Timer of the next automatic reconnection, while one is waiting. */
+  retry: number | null;
   sessionId: number | null;
   connecting: boolean;
 }
@@ -650,16 +652,29 @@ function note(pane: Pane, text: string): void {
   pane.term?.write(`\r\n\x1b[33m${text}\x1b[0m\r\n\x1b[2mPress Enter to reconnect\x1b[0m\r\n`);
 }
 
+// Seconds before each automatic reconnection; after the last one, the terminal waits for Enter.
+const RETRY_DELAYS = [2, 5, 10, 30];
+
+/** After a dropped connection or a failed retry: announces the next attempt, or gives up and waits for Enter. */
+function retrySoon(pane: Pane, attempt: number, why: string): void {
+  if (!autoReconnect() || attempt >= RETRY_DELAYS.length) return note(pane, why);
+  const seconds = RETRY_DELAYS[attempt];
+  const next = `Reconnecting in ${seconds} s (attempt ${attempt + 1} of ${RETRY_DELAYS.length}). Press Enter to retry now.`;
+  pane.term?.write(`\r\n\x1b[33m${why}\x1b[0m\r\n\x1b[2m${next}\x1b[0m\r\n`);
+  pane.retry = window.setTimeout(() => connect(pane, null, attempt + 1), seconds * 1000);
+}
+
 /** Where the output of a session lands in this window. */
-function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { closed: string }> {
-  const onEvent = new Channel<ArrayBuffer | { closed: string }>();
+function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { closed: string; lost: boolean }> {
+  const onEvent = new Channel<ArrayBuffer | { closed: string; lost: boolean }>();
   onEvent.onmessage = (message) => {
     if (message instanceof ArrayBuffer) {
       term.write(new Uint8Array(message));
     } else {
       pane.sessionId = null;
       setState(pane, "closed");
-      note(pane, message.closed);
+      if (message.lost) retrySoon(pane, 0, message.closed);
+      else note(pane, message.closed);
     }
   };
   return onEvent;
@@ -680,9 +695,13 @@ async function attach(pane: Pane, sessionId: number): Promise<void> {
   }
 }
 
-async function connect(pane: Pane, trustFingerprint: string | null = null): Promise<void> {
+/** `attempt`: 0 when the user asked, otherwise the rank of this automatic reconnection. */
+async function connect(pane: Pane, trustFingerprint: string | null = null, attempt = 0): Promise<void> {
   const { host, term } = pane;
   if (host === null || term === null) return;
+  // Whoever connects, a waiting retry is no longer needed.
+  if (pane.retry !== null) clearTimeout(pane.retry);
+  pane.retry = null;
   pane.connecting = true;
   setState(pane, "connecting");
 
@@ -709,7 +728,9 @@ async function connect(pane: Pane, trustFingerprint: string | null = null): Prom
       return connect(pane, error.fingerprint);
     }
     setState(pane, "closed");
-    note(pane, describe(error));
+    // Only a failure of the network is worth another try: a refused password or key would be refused again.
+    if (attempt > 0 && (typeof error === "string" || error.kind === "other")) retrySoon(pane, attempt, describe(error));
+    else note(pane, describe(error));
   } finally {
     pane.connecting = false;
   }
@@ -737,7 +758,7 @@ function focusPane(pane: Pane): void {
 function createPane(tab: Tab): Pane {
   const title = el("span", { className: "leaf-title" });
   const body = el("div", { className: "leaf-body" });
-  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, sessionId: null, connecting: false };
+  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, retry: null, sessionId: null, connecting: false };
   const historyButton = iconButton("History and snippets", "history", () => toggleHistory(pane));
   historyButton.classList.add("leaf-history");
   historyButton.hidden = true;
@@ -1085,6 +1106,7 @@ function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): v
 }
 
 function disposePane(pane: Pane): void {
+  if (pane.retry !== null) clearTimeout(pane.retry);
   if (pane.sessionId !== null) invoke("ssh_close", { id: pane.sessionId });
   pane.files?.dispose();
   pane.observer?.disconnect();

@@ -915,6 +915,34 @@
     $(".tab-select").click();
     await check("back to the session: still connected", $("#empty").hidden && state(0) === "connected");
 
+    // --- reconnection: by itself after a dropped connection, never after the shell exited
+    const lastLine = () => [...focused().querySelectorAll(".xterm-rows > div")].map((node) => node.textContent.trim()).filter(Boolean).pop();
+    type("!exit");
+    await until("shell exit reported", () => state(0) === "closed" && screen().includes("Session ended (code 0)"));
+    await check("shell exit: no automatic reconnection", lastLine() === "Press Enter to reconnect", lastLine());
+    type("\r");
+    await until("Enter reconnects after an exit", () => state(0) === "connected");
+    type("!drop");
+    await until("dropped connection: retry announced", () => state(0) === "closed" && lastLine() === "Reconnecting in 2 s (attempt 1 of 4). Press Enter to retry now.");
+    await until("dropped connection: reconnected by itself", () => state(0) === "connected" && lastLine().startsWith("Amarre test server"), 8000);
+    type("!drop");
+    await until("second drop announced", () => state(0) === "closed" && lastLine().startsWith("Reconnecting in 2 s"));
+    type("\r");
+    await until("Enter retries without waiting", () => state(0) === "connected", 1500);
+    await sleep(2500);
+    await check("retry cancelled by the manual one: a single session", state(0) === "connected" && lastLine().startsWith("Amarre test server"), lastLine());
+    $("#nav-settings").click();
+    $("#auto-reconnect").click();
+    $(".tab-select").click();
+    type("!drop");
+    await until("reconnection turned off: waits for Enter", () => state(0) === "closed" && lastLine() === "Press Enter to reconnect");
+    $("#nav-settings").click();
+    $("#auto-reconnect").click();
+    await check("reconnection setting saved", JSON.parse(localStorage.getItem("amarre.settings")).terminal.reconnect === true && $("#auto-reconnect").checked);
+    $(".tab-select").click();
+    type("\r");
+    await until("reconnected for the next sections", () => state(0) === "connected");
+
     // --- keyboard shortcuts: tabs and panes without the mouse, and nothing typed in the shell
     const chord = (key, shift = true) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
     const shellScreen = screen();

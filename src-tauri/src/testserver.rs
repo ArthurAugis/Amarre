@@ -155,6 +155,14 @@ impl server::Handler for Client {
         if !self.shells.contains(&channel) {
             return Ok(());
         }
+        // Test hooks: `!drop` cuts the channel as a lost connection would, `!exit` ends the shell as `exit` does.
+        if data == b"!drop" || data == b"!exit" {
+            if data == b"!exit" {
+                session.exit_status_request(channel, 0)?;
+            }
+            session.close(channel)?;
+            return Ok(());
+        }
         // Input is echoed as it is; Enter becomes a real line break.
         let echoed = if data == b"\r" { b"\r\n".to_vec() } else { data.to_vec() };
         session.data(channel, echoed)?;

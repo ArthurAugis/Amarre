@@ -37,6 +37,9 @@ pub enum ConnectError {
     Other { message: String },
 }
 
+/// Reason given when a session ends without the shell exiting or the app closing it: the interface reconnects.
+pub const LOST: &str = "Connection closed by server";
+
 impl ConnectError {
     pub fn other(error: impl std::fmt::Display) -> Self {
         Self::Other { message: error.to_string() }
@@ -178,7 +181,7 @@ pub async fn shell(
 
     let (commands, mut inbox) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut reason = String::from("Connection closed by server");
+        let mut reason = String::from(LOST);
         loop {
             tokio::select! {
                 command = inbox.recv() => match command {

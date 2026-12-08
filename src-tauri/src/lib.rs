@@ -83,7 +83,7 @@ fn target_for(host_id: &str, trust_fingerprint: Option<String>) -> Result<(Targe
 }
 
 /// Terminal output is sent as raw bytes (an ArrayBuffer on the interface side),
-/// the end of the session as JSON: `{ "closed": "<reason>" }`.
+/// the end of the session as JSON: `{ "closed": "<reason>", "lost": <true when the connection dropped> }`.
 #[tauri::command]
 async fn ssh_connect(
     host_id: String,
@@ -113,7 +113,7 @@ async fn ssh_connect(
             Event::Closed(reason) => {
                 registry.open.lock().unwrap().remove(&id);
                 registry.sinks.lock().unwrap().remove(&id);
-                InvokeResponseBody::Json(serde_json::json!({ "closed": reason }).to_string())
+                InvokeResponseBody::Json(serde_json::json!({ "closed": reason, "lost": reason == ssh::LOST }).to_string())
             }
         };
         let _ = sink.channel.send(body);

@@ -74,13 +74,13 @@ interface Settings {
   theme: string;
   custom: Theme[];
   zoom: number;
-  terminal: { font: string; size: number; scrollback: number };
+  terminal: { font: string; size: number; scrollback: number; reconnect: boolean };
   /** Look for a newer release when the app starts. */
   updates: boolean;
 }
 
 function read(): Settings {
-  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, terminal: { font: FONTS[0], size: 14, scrollback: 1000 }, updates: true };
+  const defaults: Settings = { theme: "slate", custom: [], zoom: 1, terminal: { font: FONTS[0], size: 14, scrollback: 1000, reconnect: true }, updates: true };
   try {
     const stored = JSON.parse(localStorage.getItem(STORE) ?? "{}") as Partial<Settings>;
     return { ...defaults, ...stored, terminal: { ...defaults.terminal, ...stored.terminal } };
@@ -167,6 +167,9 @@ export function terminalOptions() {
     },
   };
 }
+
+/** Whether a terminal whose connection dropped reconnects by itself. */
+export const autoReconnect = (): boolean => settings.terminal.reconnect;
 
 /** Colours of the matches of a terminal search: all of them, then the current one. */
 export const matchColours = (): [string, string] => [current().colors.line, current().colors.accent];
@@ -342,6 +345,11 @@ function render(): void {
   const fonts = segmented("Font", FONTS, (font) => font, terminal.font, (font) => (terminal.font = font));
   // Each name in its own font.
   for (const [index, button] of [...fonts.children].entries()) (button as HTMLElement).style.fontFamily = `"${FONTS[index]}", monospace`;
+  const reconnect = el("input", { type: "checkbox", id: "auto-reconnect", className: "switch", checked: terminal.reconnect });
+  reconnect.addEventListener("change", () => {
+    terminal.reconnect = reconnect.checked;
+    save();
+  });
   page.replaceChildren(
     el("h2", { textContent: "Theme" }),
     el(
@@ -372,6 +380,7 @@ function render(): void {
     segmented("Font size", SIZES, (size) => `${size} px`, terminal.size, (size) => (terminal.size = size)),
     el("p", { className: "setting-label", textContent: "Scrollback" }),
     segmented("Scrollback", SCROLLBACKS, (lines) => `${lines.toLocaleString("en-US")} lines`, terminal.scrollback, (lines) => (terminal.scrollback = lines)),
+    el("label", { className: "switch-row" }, reconnect, "Reconnect automatically when the connection drops"),
     el("h2", { textContent: "Keyboard shortcuts" }),
     el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
     ...updates(),

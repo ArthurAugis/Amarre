@@ -11,6 +11,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 **Terminal**
 - SSH sessions in tabs, with horizontal and vertical splits and preset layouts
 - Tab groups with names and colours, drag to reorder, collapse, and move tabs or whole groups to another window without dropping the session
+- Automatic reconnection when a connection drops (optional), or Enter to reconnect
 - Search in the terminal output (Ctrl+Shift+F)
 - Keyboard shortcuts for tabs and splits, listed in Settings
 - Snippets: saved commands, typed at the prompt or run at once, in one terminal or in every terminal of the tab
