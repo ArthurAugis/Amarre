@@ -2,9 +2,9 @@
 // Kept in localStorage: every Amarre window shares it and hears the others' changes through the `storage` event.
 
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
+import { invoke } from "./backend";
 import { el, flyout } from "./dom";
 import { languages, t } from "./i18n";
 

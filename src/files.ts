@@ -1,11 +1,12 @@
 // File pane (local disk or SFTP) and transfers between two panes.
 // The transfer rules live on the Rust side (`transfer.rs`): here, only the display.
 
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
+import { invoke } from "./backend";
 import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem } from "./dom";
-import { t } from "./i18n";
+import { t, tr } from "./i18n";
 
 type FsRef = { kind: "local" } | { kind: "remote"; id: number };
 
@@ -613,9 +614,9 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       el(
         "ul",
         {},
-        ...result.failed.map((failure) => line("failed", failure.source, failure.error)),
-        ...result.ignored.map((note) => line("ignored", note.path, note.detail)),
-        ...result.links.map((note) => line("linked", note.path, note.detail)),
+        ...result.failed.map((failure) => line("failed", failure.source, tr(failure.error))),
+        ...result.ignored.map((note) => line("ignored", note.path, tr(note.detail))),
+        ...result.links.map((note) => line("linked", note.path, tr(note.detail))),
       ),
       el(
         "div",

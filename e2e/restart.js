@@ -65,6 +65,21 @@
     await sleep(900);
     const saved = JSON.parse(await call("session_load"));
     await check("tab and second window closed: nothing left to restore", saved.own.chunks.length === 0 && saved.others.length === 0, JSON.stringify(saved));
+    // Messages of the backend, written in English there, come out translated: as they are, with their values,
+    // and one inside another.
+    const { tr } = await import("/src/i18n.ts");
+    const translated = [tr("Jump host: Cannot read key: boom"), tr("Cannot listen on local port 47615: taken"), tr("The jump host cannot reach a.b:22: no route"), tr("never written anywhere")];
+    await check(
+      "restart: backend messages translated, values kept",
+      translated.join("|") === "H\u00f4te de rebond : Impossible de lire la cl\u00e9 : boom|Impossible d'\u00e9couter sur le port local 47615 : taken|L'h\u00f4te de rebond ne peut pas joindre a.b:22 : no route|never written anywhere",
+      translated.join("|"),
+    );
+    $("#new-host").click();
+    for (const [id, value] of Object.entries({ name: "x", address: "a", port: "22", user: "u", auth: "key", key: "", "key-path": "" })) $(`#f-${id}`).value = value;
+    $("#host-dialog button[value=save]").click();
+    await until("restart: refusal of the backend shown", () => $("#form-error").textContent !== "");
+    await check("restart: error of the backend shown in French", $("#form-error").textContent === "Fichier de cl\u00e9 requis", $("#form-error").textContent);
+    $("#host-dialog button[value=cancel]").click();
     $("#nav-settings").click();
     await check("restart: parts built by the code in French", $("#settings h2").textContent === "Langue" && $$("#settings .segmented button").some((node) => node.textContent === "Fran\u00e7ais" && node.ariaPressed === "true"), $("#settings h2").textContent);
     $$(".theme-card").find((card) => card.lastElementChild?.textContent === "Ardoise").click();

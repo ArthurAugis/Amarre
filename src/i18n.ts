@@ -36,6 +36,43 @@ export function t(text: string, ...values: (string | number)[]): string {
   return (table[text] || text).replace(/\{(\d+)\}/g, (whole, index) => (Number(index) < values.length ? String(values[Number(index)]) : whole));
 }
 
+/** A translated text that holds values, as what recognises a message built from it. */
+interface Pattern {
+  text: string;
+  shape: RegExp;
+  /** Number of the value each group of `shape` captures. */
+  values: number[];
+}
+let patterns: Pattern[] | null = null;
+
+/**
+ * A message written by the backend, in the language of the interface. The backend has already put the values in
+ * ("Cannot read file: access denied"), so the message is matched against the texts that hold values
+ * ("Cannot read file: {0}"); a value may itself be a message ("Jump host: {0}"). Unknown messages stay as they are.
+ */
+export function tr(message: string): string {
+  if (language === "en") return message;
+  if (table[message]) return table[message];
+  patterns ??= Object.keys(table)
+    // A text made of values only would match anything.
+    .filter((text) => table[text] && /\{\d+\}/.test(text) && text.replace(/\{\d+\}/g, "").trim().length >= 6)
+    // The most precise text first.
+    .sort((a, b) => b.replace(/\{\d+\}/g, "").length - a.replace(/\{\d+\}/g, "").length)
+    .map((text) => ({
+      text,
+      shape: new RegExp(`^${text.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\d+\}/g, "([\\s\\S]*?)")}$`),
+      values: [...text.matchAll(/\{(\d+)\}/g)].map((found) => Number(found[1])),
+    }));
+  for (const pattern of patterns) {
+    const found = pattern.shape.exec(message);
+    if (!found) continue;
+    const values: string[] = [];
+    pattern.values.forEach((value, group) => (values[value] = tr(found[group + 1])));
+    return t(pattern.text, ...values);
+  }
+  return message;
+}
+
 /** How a text of index.html is looked up: as written, spaces and line breaks reduced to one space. */
 const key = (text: string) => text.replace(/\s+/g, " ").trim();
 

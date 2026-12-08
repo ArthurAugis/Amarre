@@ -136,7 +136,7 @@ This creates `src/locales/de.json` with every text of the interface. Then:
 
 The language then shows in Settings by itself; it applies when Amarre restarts. Nothing is to be declared in the code.
 
-After changing texts in the code, `npm run i18n` updates every locale file: new texts are added empty, those no longer used are removed. In TypeScript, a text of the interface goes through `t("Delete {0}?", name)` (see `src/i18n.ts`); the texts of `index.html` are picked up as written.
+After changing texts in the code, `npm run i18n` updates every locale file: new texts are added empty, those no longer used are removed. In TypeScript, a text of the interface goes through `t("Delete {0}?", name)` (see `src/i18n.ts`); the texts of `index.html` are picked up as written, and so are the messages of the Rust side, which the interface translates when it shows them.
 
 ## Where data is stored
 
@@ -170,7 +170,7 @@ docs/screenshots/ Images of this README
 
 ## Known limitations
 
-- Messages that come from the system or from the server (a refused connection, a file error) stay in English; file sizes and dates keep one format in every language.
+- Messages written by Windows or by the server (the reason of a refused connection, of a file error) are shown as received; file sizes and dates keep one format in every language.
 
 - Windows only.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.

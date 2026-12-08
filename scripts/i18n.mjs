@@ -17,6 +17,23 @@ for (const file of readdirSync(new URL("src/", root)).filter((name) => name.ends
   for (const [, literal] of read(`src/${file}`).matchAll(/\bt\(\s*("(?:[^"\\]|\\.)*")/g)) keys.add(JSON.parse(literal));
 }
 
+// Rust: the messages the backend sends to the interface, which translates them when it shows them (tr in
+// src/i18n.ts). They are found by their look: a text of several words, outside the tests and the test server.
+// Their values ({error}, {}) become {0}, {1}... in the order they are written.
+for (const file of readdirSync(new URL("src-tauri/src/", root)).filter((name) => name.endsWith(".rs"))) {
+  if (["testserver.rs", "e2e.rs", "main.rs", "history.rs"].includes(file)) continue;
+  const code = read(`src-tauri/src/${file}`).split("#[cfg(test)]\nmod tests")[0];
+  for (const line of code.split("\n")) {
+    if (line.trimStart().startsWith("//")) continue;
+    for (const [literal, text] of line.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+      const before = line.slice(0, line.indexOf(literal));
+      if (!/^[A-Za-z].* /.test(text) || /[ :]$|-----|\//.test(text) || /expect\($|starts_with\($|contains\($|strip_prefix\($/.test(before)) continue;
+      let value = 0;
+      keys.add(JSON.parse(`"${text}"`).replace(/\{[^{}]*\}/g, () => `{${value++}}`));
+    }
+  }
+}
+
 // index.html: the texts between the tags and three attributes, looked up the same way by src/i18n.ts.
 const html = read("index.html")
   .replace(/<!--[\s\S]*?-->/g, "")

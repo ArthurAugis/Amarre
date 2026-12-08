@@ -2,9 +2,9 @@
  * Tunnels page: port forwarding, as `ssh -L`, `ssh -R` and `ssh -D`.
  * The definitions are kept in localStorage; which ones run is known by the Rust side, shared by every window.
  */
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
+import { invoke } from "./backend";
 import { el, icon, iconButton } from "./dom";
 import { t } from "./i18n";
 

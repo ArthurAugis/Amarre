@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -6,9 +6,10 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 
+import { invoke } from "./backend";
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
 import { type FilesView, mountFiles } from "./files";
-import { t } from "./i18n";
+import { t, tr } from "./i18n";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 import { importTunnels, type Login, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
@@ -606,7 +607,7 @@ byId("export-form").addEventListener("submit", async (event) => {
       [result.tunnels, t("tunnel"), t("tunnels")],
     ] as const;
     const more = extras.filter(([count]) => count > 0).map(([count, one, many]) => `, ${plural(count, one, many)}`).join("");
-    say(exportMessage, t("Exported: {0}{1}{2}. {3}", plural(result.hosts, t("host"), t("hosts")), content, more, result.missing.join("; ")).trim(), result.missing.length === 0);
+    say(exportMessage, t("Exported: {0}{1}{2}. {3}", plural(result.hosts, t("host"), t("hosts")), content, more, result.missing.map(tr).join("; ")).trim(), result.missing.length === 0);
   } catch (error) {
     say(exportMessage, String(error));
   }
@@ -815,8 +816,8 @@ function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { clo
     } else {
       pane.sessionId = null;
       setState(pane, "closed");
-      if (message.lost) retrySoon(pane, 0, message.closed);
-      else note(pane, message.closed);
+      if (message.lost) retrySoon(pane, 0, tr(message.closed));
+      else note(pane, tr(message.closed));
     }
   };
   return onEvent;
