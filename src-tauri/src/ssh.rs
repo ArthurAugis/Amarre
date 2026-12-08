@@ -72,6 +72,8 @@ pub struct Target {
     pub answers: Vec<String>,
     /// Jump host (`ssh -J`): the connection is made from there instead of from this machine.
     pub via: Option<Box<Target>>,
+    /// Remote forwarding (`ssh -R`): the port of this machine that receives what the server forwards.
+    pub reverse: Option<u16>,
 }
 
 /// A question the server asks at login; `echo`: the answer may be shown while typed.
@@ -158,6 +160,7 @@ pub struct Handler {
     rejection: Arc<Mutex<Option<ConnectError>>>,
     /// Connection to the jump host: it must live as long as the one that goes through it.
     _via: Option<Connection>,
+    reverse: Option<u16>,
 }
 
 impl client::Handler for Handler {
@@ -172,6 +175,28 @@ impl client::Handler for Handler {
                 false
             }
         })
+    }
+
+    /// A connection made to the port the server listens on for us (`ssh -R`): it is handed to the local port.
+    /// Without a remote tunnel on this connection, nothing was asked for: the channel is refused.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(port) = self.reverse else { return Ok(()) };
+        reply.accept().await;
+        tokio::spawn(async move {
+            if let Ok(mut local) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut channel.into_stream()).await;
+            }
+        });
+        Ok(())
     }
 }
 
@@ -197,6 +222,7 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
         known_hosts_file,
         rejection: rejection.clone(),
         _via: via,
+        reverse: target.reverse,
     };
     let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), ..Default::default() });
     // A refused host key comes back from russh as a generic error:
@@ -387,6 +413,7 @@ mod tests {
             trust_fingerprint,
             answers: Vec::new(),
             via: None,
+            reverse: None,
         }
     }
 
@@ -507,7 +534,15 @@ mod tests {
 
         // A session not logged in yet.
         async fn connect(port: u16, file: PathBuf) -> Connection {
-            let handler = Handler { host: HOST.into(), port, trust_fingerprint: None, known_hosts_file: file, rejection: Arc::default(), _via: None };
+            let handler = Handler {
+                host: HOST.into(),
+                port,
+                trust_fingerprint: None,
+                known_hosts_file: file,
+                rejection: Arc::default(),
+                _via: None,
+                reverse: None,
+            };
             client::connect(Arc::new(client::Config::default()), (HOST, port), handler).await.unwrap()
         }
         let mut session = connect(port, file.clone()).await;

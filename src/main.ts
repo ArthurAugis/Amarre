@@ -385,7 +385,14 @@ function showSidebar(shown: boolean): void {
 menuToggle.addEventListener("click", () => showSidebar(sidebar.hidden !== false));
 showSidebar(localStorage.getItem("amarre.sidebar") !== "hidden");
 mountSettings(byId("settings"));
-const renderTunnels = mountTunnels(byId("tunnels"), byId("tunnel-count"), () => hosts, (error) => describe(error as ConnectError));
+// Only the main window starts the tunnels marked Auto: the other windows would start them a second time.
+const renderTunnels = mountTunnels(
+  byId("tunnels"),
+  byId("tunnel-count"),
+  () => hosts,
+  (error) => describe(error as ConnectError),
+  getCurrentWindow().label === "main",
+);
 
 // ------------------------------------------------------------ host form
 

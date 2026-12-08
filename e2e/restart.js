@@ -29,6 +29,14 @@
     }
     localStorage.removeItem("e2e.phase");
     await check("restart: theme found again", document.documentElement.style.getPropertyValue("--bg") === "#0e1014");
+    let started = [];
+    for (let i = 0; i < 100 && started.length !== 1; i++) {
+      started = await call("tunnel_running");
+      await sleep(100);
+    }
+    await check("restart: the tunnel marked Auto started by itself", started.join() === "t-auto", started.join());
+    await call("tunnel_stop", { id: "t-auto" });
+    localStorage.removeItem("amarre.tunnels");
     await until("tab restored on restart", () => $$(".tab").length === 1 && leaves().length === 1);
     await check("restart: group, name and tab kind found again", $(".tab-group")?.textContent === "Kept" && getComputedStyle($(".tab-select"), "::before").content === '"SSH"' && $("#empty").hidden);
     await until("restart: terminal reconnected", () => leaves()[0].dataset.state === "connected" && screen().includes("Amarre test server"));

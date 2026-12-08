@@ -95,7 +95,7 @@ fn target_through(host_id: &str, trust_fingerprint: Option<String>, answers: Vec
         Some(jump) => Some(Box::new(target_through(&jump, trust_fingerprint.clone(), Vec::new(), hops + 1)?)),
         None => None,
     };
-    Ok(Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint, answers, via })
+    Ok(Target { host: host.address, port: host.port, user: host.user, auth, trust_fingerprint, answers, via, reverse: None })
 }
 
 /// Terminal output is sent as raw bytes (an ArrayBuffer on the interface side),
@@ -312,28 +312,37 @@ fn tunnels_changed(app: &tauri::AppHandle, lost: Option<&str>) {
     let _ = app.emit("tunnels", serde_json::json!({ "running": running, "lost": lost }));
 }
 
-/// Local port forwarding (`ssh -L`), on a connection of its own. The host key must already be trusted.
+/// Port forwarding on a connection of its own; the host key must already be trusted. `kind`: `local` (`ssh -L`,
+/// `local_port` leads to `remote_host:remote_port`), `dynamic` (`ssh -D`, `local_port` is a SOCKS proxy)
+/// or `remote` (`ssh -R`, `remote_port` of the server leads to `local_port`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn tunnel_start(
     id: String,
     host_id: String,
+    kind: Option<String>,
     local_port: u16,
     remote_host: String,
     remote_port: u16,
     app: tauri::AppHandle,
 ) -> Result<(), ConnectError> {
+    let kind = match kind.as_deref() {
+        Some("dynamic") => tunnel::Kind::Dynamic,
+        Some("remote") => tunnel::Kind::Remote { port: remote_port },
+        _ => tunnel::Kind::Local { host: remote_host, port: remote_port },
+    };
     if app.state::<Tunnels>().0.lock().unwrap().contains_key(&id) {
         return Ok(());
     }
     let (target, known_hosts_file) = target_for(&host_id, None, Vec::new())?;
-    let tunnel = tunnel::open(target, known_hosts_file, local_port).await?;
+    let tunnel = tunnel::open(target, known_hosts_file, local_port, kind).await?;
     {
         // The lock is held until the task is registered: it cannot remove itself before that.
         let tunnels = app.state::<Tunnels>();
         let mut running = tunnels.0.lock().unwrap();
         let (app, ended) = (app.clone(), id.clone());
         let task = tokio::spawn(async move {
-            tunnel.run(remote_host, remote_port).await;
+            tunnel.run().await;
             app.state::<Tunnels>().0.lock().unwrap().remove(&ended);
             tunnels_changed(&app, Some(&ended));
         });

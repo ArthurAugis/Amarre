@@ -189,6 +189,24 @@ impl server::Handler for Client {
         Ok(())
     }
 
+    /// Remote forwarding (`ssh -R`): listens on this machine and hands each connection back to the client.
+    async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", *port as u16)).await else {
+            return Ok(false);
+        };
+        *port = listener.local_addr().map_or(*port, |bound| bound.port().into());
+        let (handle, address, port) = (session.handle(), address.to_string(), *port);
+        tokio::spawn(async move {
+            // Ends, and frees the port, at the first connection that comes after the client left.
+            while let Ok((mut socket, origin)) = listener.accept().await {
+                let opened = handle.channel_open_forwarded_tcpip(address.clone(), port, origin.ip().to_string(), origin.port().into()).await;
+                let Ok(channel) = opened else { break };
+                tokio::spawn(async move { tokio::io::copy_bidirectional(&mut socket, &mut channel.into_stream()).await });
+            }
+        });
+        Ok(true)
+    }
+
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
         self.channels.remove(&channel);
         self.shells.push(channel);

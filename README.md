@@ -35,7 +35,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Authorise a key on a host in one click, like `ssh-copy-id`
 - Import from `~/.ssh/config`
-- Tunnels: local port forwarding (`ssh -L`) through a host, started and stopped from their own page
+- Tunnels through a host: local (`ssh -L`), remote (`ssh -R`) and SOCKS proxy (`ssh -D`), started by hand or with the app
 - Encrypted export and import of hosts, keys, passwords, custom themes, snippets and tunnels in a single file
 
 **Interface**
@@ -151,7 +151,7 @@ docs/screenshots/ Images of this README
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Windows reopen at the default place and size.
-- Tunnels are local forwards only (no `-R`, no `-D`) and are not restarted at launch.
+- A remote tunnel listens on the loopback address of the server and leads to this computer only; the SOCKS proxy speaks SOCKS5 without authentication.
 - Deleting in the local file pane is permanent: files do not go to the Recycle Bin.
 
 ## Contributing

@@ -27,7 +27,7 @@
 
   const hostDialog = $("#host-dialog");
   const trustDialog = $("#host-key");
-  const hostNames = () => $$(".host-open strong").map((node) => node.textContent);
+  const hostNames = () => $$("#hosts .host-open strong").map((node) => node.textContent);
 
   // Panes of the displayed tab, in document order.
   const leaves = () => $$(".tab-root:not([hidden]) .leaf");
@@ -79,6 +79,7 @@
       return;
     }
     localStorage.removeItem("e2e.phase");
+    localStorage.removeItem("amarre.tunnels");
     await until("list loaded", () => $("#hosts").textContent !== "");
     await check("list empty at start", $("#hosts").textContent.startsWith("No hosts"));
     await check("welcome message", !$("#empty").hidden);
@@ -1029,7 +1030,7 @@
     await check("theme renamed and saved", themeCard("Abysse") !== undefined && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030");
     // A snippet and a tunnel travel in the same file as the theme.
     localStorage.setItem("amarre.snippets", JSON.stringify([{ name: "Deploy", command: "php artisan migrate" }]));
-    const carried = { id: "t-1", hostId: (await call("hosts_list"))[0].id, localPort: 47616, remoteHost: "localhost", remotePort: 5432 };
+    const carried = { id: "t-1", hostId: (await call("hosts_list"))[0].id, localPort: 47616, remoteHost: "localhost", remotePort: 5432, kind: "local", auto: false };
     localStorage.setItem("amarre.tunnels", JSON.stringify([carried]));
     $("#export-hosts").click();
     set("x-kind", "plain");
@@ -1103,6 +1104,36 @@
     button(tunnelRows()[0], "Stop").click();
     await until("tunnel stopped", () => tunnelRows()[0].textContent.includes("stopped"));
     await check("stopped tunnel no longer counted", $("#tunnel-count").textContent === "" && (await call("tunnel_running")).length === 0);
+    // The other kinds: a SOCKS proxy (-D), then a port of the host that leads here (-R).
+    const tunnelKind = (value) => {
+      const kinds = tunnelForm.querySelectorAll("select")[1];
+      kinds.value = value;
+      kinds.dispatchEvent(new Event("change"));
+    };
+    const runTunnel = async (index) => {
+      button(tunnelRows()[index], "Start").click();
+      await until("tunnel of another kind running", () => tunnelRows()[index].textContent.includes("running"));
+      button(tunnelRows()[index], "Stop").click();
+      await until("tunnel of another kind stopped", () => tunnelRows()[index].textContent.includes("stopped"));
+    };
+    tunnelKind("dynamic");
+    await check("SOCKS proxy: only a port of this computer is asked", tunnelTarget.closest("label").hidden && tunnelTargetPort.closest("label").hidden && !tunnelPort.closest("label").hidden);
+    tunnelPort.value = "47618";
+    tunnelForm.requestSubmit();
+    await check("SOCKS proxy added", tunnelRows().length === 3 && tunnelRows()[2].textContent.includes("localhost:47618SOCKS proxy via"), tunnelRows()[2]?.textContent);
+    await runTunnel(2);
+    await check("SOCKS proxy started and stopped", $("#tunnels [role=alert]").textContent === "", $("#tunnels [role=alert]").textContent);
+    tunnelKind("remote");
+    await check("remote tunnel: no destination address, a port on each side", tunnelTarget.closest("label").hidden && !tunnelTargetPort.closest("label").hidden && tunnelTargetPort.closest("label").textContent.startsWith("Port opened on the host"));
+    tunnelPort.value = "47619";
+    tunnelTargetPort.value = "47620";
+    tunnelForm.requestSubmit();
+    await check("remote tunnel added: named by the port of the host", tunnelRows().length === 4 && tunnelRows()[3].textContent.includes(":47620to localhost:47619 on this computer"), tunnelRows()[3]?.textContent);
+    await runTunnel(3);
+    await check("remote tunnel started and stopped", $("#tunnels [role=alert]").textContent === "", $("#tunnels [role=alert]").textContent);
+    button(tunnelRows()[3], "Auto").click();
+    await check("tunnel marked to start with the app", button(tunnelRows()[3], "Auto").ariaPressed === "true" && JSON.parse(localStorage.getItem("amarre.tunnels"))[3].auto === true);
+    tunnelKind("local");
     while (tunnelRows().length > 0) {
       const left = tunnelRows().length;
       const cross = tunnelRows()[0].querySelector(".icon");
@@ -1291,6 +1322,8 @@
     menuOn($(".tab-group"), "Rename group");
     $(".tab-group-name").value = "Kept";
     $(".tab-group-name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    // A tunnel marked Auto: the next launch must start it by itself.
+    localStorage.setItem("amarre.tunnels", JSON.stringify([{ id: "t-auto", hostId: (await call("hosts_list"))[0].id, kind: "dynamic", localPort: 47621, remoteHost: "", remotePort: 0, auto: true }]));
     localStorage.setItem("e2e.phase", "restart");
     menuOn($$(".tab")[1], "Send to new window");
     await check("file tab sent to a second window", (await windowCount(2)) === 2 && $$(".tab").length === 1);

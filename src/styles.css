@@ -1410,6 +1410,23 @@ dialog menu {
   height: 28px;
 }
 
+.tunnel-toggle[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.fields .tunnel-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.fields .tunnel-auto input {
+  width: auto;
+  height: auto;
+}
+
 .tunnel-add {
   max-width: 460px;
   margin: 0;

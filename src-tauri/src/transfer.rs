@@ -368,6 +368,7 @@ mod tests {
             trust_fingerprint: None,
             answers: Vec::new(),
             via: None,
+            reverse: None,
         };
         Fs::Remote(Arc::new(ssh::sftp(target, known_hosts).await.unwrap()))
     }

@@ -1,5 +1,5 @@
 /**
- * Tunnels page: local port forwarding, as `ssh -L`.
+ * Tunnels page: port forwarding, as `ssh -L`, `ssh -R` and `ssh -D`.
  * The definitions are kept in localStorage; which ones run is known by the Rust side, shared by every window.
  */
 import { invoke } from "@tauri-apps/api/core";
@@ -7,10 +7,34 @@ import { listen } from "@tauri-apps/api/event";
 
 import { el, icon, iconButton } from "./dom";
 
-export type Tunnel = { id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number };
+type Kind = "local" | "remote" | "dynamic";
+
+/**
+ * `localPort` is always on this computer, `remotePort` always on the host's side:
+ * - local: `localPort` listens here and leads to `remoteHost:remotePort`, reached from the host;
+ * - remote: `remotePort` listens on the host and leads to `localPort` here;
+ * - dynamic: `localPort` is a SOCKS proxy, the rest is unused.
+ */
+export type Tunnel = {
+  id: string;
+  hostId: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  /** Absent in tunnels saved before the other kinds existed: local. */
+  kind?: Kind;
+  /** Started with the application. */
+  auto?: boolean;
+};
 type HostRef = { id: string; name: string };
 
 const KEY = "amarre.tunnels";
+
+const KINDS: [Kind, string][] = [
+  ["local", "Local: a port here leads to the host's side (-L)"],
+  ["remote", "Remote: a port of the host leads here (-R)"],
+  ["dynamic", "SOCKS proxy: a port here, any destination (-D)"],
+];
 
 function stored(): Tunnel[] {
   try {
@@ -26,61 +50,102 @@ export const savedTunnels = stored;
 
 /** Adds the tunnels of an import file; one already here (same identifier) is replaced. Returns how many came in. */
 export function importTunnels(incoming: Tunnel[]): number {
-    const kept = stored().filter((each) => !incoming.some((other) => other.id === each.id));
-    if (incoming.length > 0) localStorage.setItem(KEY, JSON.stringify([...kept, ...incoming]));
-    return incoming.length;
+  const kept = stored().filter((each) => !incoming.some((other) => other.id === each.id));
+  if (incoming.length > 0) localStorage.setItem(KEY, JSON.stringify([...kept, ...incoming]));
+  return incoming.length;
 }
 
-/** Builds the page in `root`; returns what redraws it (the hosts changed, the page is shown). */
-export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () => HostRef[], describe: (error: unknown) => string): () => void {
+/**
+ * Builds the page in `root`; returns what redraws it (the hosts changed, the page is shown).
+ * `autoStart`: this window starts the tunnels marked for it (one window only must, the main one).
+ */
+export function mountTunnels(
+  root: HTMLElement,
+  count: HTMLElement,
+  hosts: () => HostRef[],
+  describe: (error: unknown) => string,
+  autoStart: boolean,
+): () => void {
   let running = new Set<string>();
   const starting = new Set<string>();
   const list = el("div");
   const message = el("p", { className: "hint error", role: "alert" });
 
   const host = el("select", { ariaLabel: "Host" });
-  const port = (label: string) => el("input", { type: "number", min: "1", max: "65535", required: true, ariaLabel: label });
-  const localPort = port("Local port");
-  const remoteHost = el("input", { required: true, value: "localhost", ariaLabel: "Destination address" });
-  const remotePort = port("Destination port");
+  const kind = el("select", { ariaLabel: "Kind of tunnel" }, ...KINDS.map(([value, textContent]) => el("option", { value, textContent })));
+  const port = () => el("input", { type: "number", min: "1", max: "65535", required: true });
+  const localPort = port();
+  const remoteHost = el("input", { value: "localhost" });
+  const remotePort = port();
+  const auto = el("input", { type: "checkbox" });
+  // The wording follows the kind: the same three fields do not mean the same thing for each.
+  const localText = el("span");
+  const remoteText = el("span");
+  const remoteHostLabel = el("label", {}, "Destination, as seen from the host ", remoteHost);
+  const remotePortLabel = el("label", {}, remoteText, remotePort);
   const formTitle = el("h2", { textContent: "New tunnel" });
   const form = el(
     "form",
     { className: "fields tunnel-add", autocomplete: "off" },
     el("label", { className: "wide" }, "Through host ", host),
-    el("label", { className: "wide" }, "Local port, on this computer ", localPort),
-    el("label", {}, "Destination, as seen from the host ", remoteHost),
-    el("label", {}, "Destination port ", remotePort),
+    el("label", { className: "wide" }, "Kind ", kind),
+    el("label", { className: "wide" }, localText, localPort),
+    remoteHostLabel,
+    remotePortLabel,
+    el("label", { className: "wide tunnel-auto" }, auto, "Start with Amarre"),
     el("button", { type: "submit", className: "wide", textContent: "Add tunnel" }),
   );
+  function syncKind(): void {
+    const chosen = kind.value as Kind;
+    localText.textContent = { local: "Local port, on this computer ", remote: "Port of this computer that receives ", dynamic: "SOCKS port, on this computer " }[chosen];
+    remoteText.textContent = chosen === "remote" ? "Port opened on the host " : "Destination port ";
+    remoteHostLabel.hidden = chosen !== "local";
+    remotePortLabel.hidden = chosen === "dynamic";
+    remotePortLabel.className = chosen === "remote" ? "wide" : "";
+    remoteHost.required = chosen === "local";
+    remotePort.required = chosen !== "dynamic";
+  }
+  kind.addEventListener("change", syncKind);
+  syncKind();
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    const chosen = kind.value as Kind;
     const tunnel: Tunnel = {
       id: crypto.randomUUID(),
       hostId: host.value,
+      kind: chosen,
       localPort: localPort.valueAsNumber,
-      remoteHost: remoteHost.value.trim(),
-      remotePort: remotePort.valueAsNumber,
+      remoteHost: chosen === "local" ? remoteHost.value.trim() : "",
+      remotePort: chosen === "dynamic" ? 0 : remotePort.valueAsNumber,
+      auto: auto.checked,
     };
     localStorage.setItem(KEY, JSON.stringify([...stored(), tunnel]));
     localPort.value = remotePort.value = "";
     remoteHost.value = "localhost";
+    auto.checked = false;
     render();
   });
 
-  async function toggle(tunnel: Tunnel): Promise<void> {
-    message.textContent = "";
-    if (running.has(tunnel.id)) return invoke<void>("tunnel_stop", { id: tunnel.id });
+  /** The port a tunnel is known by: the one that listens. */
+  const listening = (tunnel: Tunnel) => (tunnel.kind === "remote" ? tunnel.remotePort : tunnel.localPort);
+
+  async function start(tunnel: Tunnel): Promise<void> {
     starting.add(tunnel.id);
     render();
     try {
-      await invoke("tunnel_start", tunnel);
+      await invoke("tunnel_start", { ...tunnel });
     } catch (error) {
       const reason = (error as { kind?: string }).kind === "unknownHost" ? "host not trusted yet. Open a terminal on it once, then start the tunnel" : describe(error);
-      message.textContent = `Port ${tunnel.localPort}: ${reason}.`;
+      message.textContent = `Port ${listening(tunnel)}: ${reason}.`;
     }
     starting.delete(tunnel.id);
     render();
+  }
+
+  function toggle(tunnel: Tunnel): Promise<void> {
+    message.textContent = "";
+    return running.has(tunnel.id) ? invoke<void>("tunnel_stop", { id: tunnel.id }) : start(tunnel);
   }
 
   function row(tunnel: Tunnel): HTMLElement {
@@ -89,10 +154,27 @@ export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () =>
     const tile = el("span", { className: "host-tile" }, icon("link"));
     tile.dataset.color = on ? "green" : "grey";
     const state = starting.has(tunnel.id) ? "connecting" : on ? "running" : "stopped";
+    const [name, route] =
+      tunnel.kind === "remote"
+        ? [`${via}:${tunnel.remotePort}`, `to localhost:${tunnel.localPort} on this computer`]
+        : tunnel.kind === "dynamic"
+          ? [`localhost:${tunnel.localPort}`, `SOCKS proxy via ${via}`]
+          : [`localhost:${tunnel.localPort}`, `to ${tunnel.remoteHost}:${tunnel.remotePort} via ${via}`];
     const switcher = el("button", { type: "button", className: "tunnel-toggle", textContent: on ? "Stop" : "Start", onclick: () => toggle(tunnel) });
     switcher.disabled = starting.has(tunnel.id);
+    const autoSwitch = el("button", {
+      type: "button",
+      className: "tunnel-toggle",
+      textContent: "Auto",
+      title: tunnel.auto ? "Starts with Amarre: click to start it by hand only" : "Click to start this tunnel with Amarre",
+      ariaPressed: String(tunnel.auto === true),
+      onclick: () => {
+        localStorage.setItem(KEY, JSON.stringify(stored().map((each) => (each.id === tunnel.id ? { ...each, auto: !tunnel.auto } : each))));
+        render();
+      },
+    });
     // Two clicks to delete: the first one asks for confirmation.
-    const remove = iconButton(`Delete the tunnel on port ${tunnel.localPort}`, "trash", async () => {
+    const remove = iconButton(`Delete the tunnel on port ${listening(tunnel)}`, "trash", async () => {
       if (!remove.classList.contains("confirm")) {
         remove.classList.add("confirm");
         remove.title = "Click again to delete this tunnel";
@@ -105,14 +187,9 @@ export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () =>
     return el(
       "div",
       { className: "host tunnel" },
-      el(
-        "div",
-        { className: "host-open" },
-        tile,
-        el("strong", { textContent: `localhost:${tunnel.localPort}` }),
-        el("span", { className: "host-target", textContent: `to ${tunnel.remoteHost}:${tunnel.remotePort} via ${via}, ${state}` }),
-      ),
+      el("div", { className: "host-open" }, tile, el("strong", { textContent: name }), el("span", { className: "host-target", textContent: `${route}, ${state}` })),
       switcher,
+      autoSwitch,
       remove,
     );
   }
@@ -134,7 +211,8 @@ export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () =>
     el("h2", { textContent: "Tunnels" }),
     el("p", {
       className: "hint",
-      textContent: "A tunnel opens a port on this computer and forwards it through a host, like ssh -L. It stays open until stopped or until Amarre closes.",
+      textContent:
+        "A tunnel forwards a port through a host, like ssh -L, -R and -D. It stays open until stopped or until Amarre closes; marked Auto, it starts again with Amarre.",
     }),
     message,
     list,
@@ -145,7 +223,7 @@ export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () =>
   listen<{ running: string[]; lost: string | null }>("tunnels", ({ payload }) => {
     running = new Set(payload.running);
     const lost = stored().find((each) => each.id === payload.lost);
-    if (lost) message.textContent = `Port ${lost.localPort}: connection lost, tunnel stopped.`;
+    if (lost) message.textContent = `Port ${listening(lost)}: connection lost, tunnel stopped.`;
     render();
   });
   // Another window added or deleted a tunnel.
@@ -153,6 +231,7 @@ export function mountTunnels(root: HTMLElement, count: HTMLElement, hosts: () =>
   invoke<string[]>("tunnel_running").then((ids) => {
     running = new Set(ids);
     render();
+    if (autoStart) for (const tunnel of stored()) if (tunnel.auto && !running.has(tunnel.id)) start(tunnel);
   });
   render();
   return render;

@@ -52,7 +52,7 @@ pub struct Snippet {
     command: String,
 }
 
-/// A local port forwarding, tied to a host by its identifier.
+/// A port forwarding, tied to a host by its identifier. `kind`: `local` (also when empty), `dynamic` or `remote`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tunnel {
@@ -61,6 +61,11 @@ pub struct Tunnel {
     local_port: u16,
     remote_host: String,
     remote_port: u16,
+    #[serde(default)]
+    kind: String,
+    /// Started with the application.
+    #[serde(default)]
+    auto: bool,
 }
 
 /// What the interface keeps on its side (local storage): handed over on export, handed back on import.
@@ -81,8 +86,20 @@ impl Extras {
         if !self.snippets.iter().all(|snippet| within(&snippet.name, 200) && within(&snippet.command, 20_000)) {
             return Err(String::from("Invalid snippet"));
         }
-        let sound = |tunnel: &Tunnel| within(&tunnel.id, 64) && within(&tunnel.host_id, 200) && within(&tunnel.remote_host, 255);
-        if !self.tunnels.iter().all(|tunnel| sound(tunnel) && tunnel.local_port > 0 && tunnel.remote_port > 0) {
+        // A SOCKS proxy has no destination of its own, a remote tunnel always leads to this machine.
+        let sound = |tunnel: &Tunnel| {
+            within(&tunnel.id, 64)
+                && within(&tunnel.host_id, 200)
+                && tunnel.local_port > 0
+                && match tunnel.kind.as_str() {
+                    "" | "local" => within(&tunnel.remote_host, 255) && tunnel.remote_port > 0,
+                    "dynamic" => true,
+                    "remote" => tunnel.remote_port > 0,
+                    _ => false,
+                }
+                && tunnel.remote_host.chars().count() <= 255
+        };
+        if !self.tunnels.iter().all(sound) {
             return Err(String::from("Invalid tunnel"));
         }
         Ok(())
@@ -349,6 +366,8 @@ mod tests {
             local_port: 5432,
             remote_host: "localhost".into(),
             remote_port: 5432,
+            kind: "local".into(),
+            auto: true,
         };
         let extras = Extras { themes: vec![theme.clone()], snippets: vec![snippet.clone()], tunnels: vec![tunnel("p-a")] };
         let exported = export(&here, &file, None, extras).unwrap();
@@ -388,6 +407,11 @@ mod tests {
         // A theme colour ends up in a style sheet: only `#rrggbb` passes.
         let no_port = r#"{"amarre":1,"hosts":[],"tunnels":[{"id":"t","hostId":"h","localPort":0,"remoteHost":"localhost","remotePort":80}]}"#;
         assert!(matches!(import(&there, &keys_dir, &write(no_port), None), Err(ImportError::Other { .. })));
+        let odd = r#"{"amarre":1,"hosts":[],"tunnels":[{"id":"t","hostId":"h","localPort":1080,"remoteHost":"","remotePort":0,"kind":"sideways"}]}"#;
+        assert!(matches!(import(&there, &keys_dir, &write(odd), None), Err(ImportError::Other { .. })));
+        // The same tunnel as a SOCKS proxy is sound: no destination is expected of it.
+        let socks = r#"{"tunnels":[{"id":"t","hostId":"h","localPort":1080,"remoteHost":"","remotePort":0,"kind":"dynamic"}]}"#;
+        assert!(serde_json::from_str::<Extras>(socks).unwrap().validate().is_ok());
         let styled = r##"{"amarre":1,"hosts":[],"themes":[{"id":"x","name":"x","colors":{"bg":"red;background:url(//example.invalid)"}}]}"##;
         assert!(matches!(import(&there, &keys_dir, &write(styled), None), Err(ImportError::Other { .. })));
         assert!(!there.exists());
