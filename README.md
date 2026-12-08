@@ -14,7 +14,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Automatic reconnection when a connection drops (optional), or Enter to reconnect
 - Search in the terminal output (Ctrl+Shift+F)
 - Keyboard shortcuts for tabs and splits, listed in Settings
-- Snippets: saved commands, typed at the prompt or run at once, in one terminal or in every terminal of the tab
+- Snippets: saved commands you can edit, typed at the prompt or run at once, in one terminal or in every terminal of the tab
 - Command history panel, including what you just ran in the open terminals: click a command to place it on the prompt, ready to run
 - Open tabs, groups, splits and folders are restored at the next launch, in every window
 

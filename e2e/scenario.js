@@ -766,12 +766,24 @@
     leaves()[1].querySelector('[aria-label="Terminal on Renamed test"]').click();
     await until("second terminal for the snippets", () => state(1) === "connected" && text(leaves()[1]).includes("Amarre test server"));
     for (const node of side().querySelectorAll(".history-option input")) node.click();
-    side().querySelectorAll(".snippet-row button")[2].click();
+    side().querySelectorAll(".snippet-row > button:first-child")[1].click();
     await until("snippet run in every terminal of the tab", () => text(leaves()[0]).includes("cd /var/www/site") && text(leaves()[1]).includes("cd /var/www/site"));
     listMode("History");
     await check("snippet run at once: counted as a command of the session", past()[0] === "cd /var/www/site" && past().length === 4, past().join("|"));
     listMode("Snippets");
-    for (const node of side().querySelectorAll(".snippet-row .icon")) node.click();
+    // Edited in place: the name and the command change, the rank stays, nothing is duplicated.
+    const snippetForm = side().querySelector(".snippet-add");
+    await check("snippet form: adds by default, nothing to cancel", button(snippetForm, "Save snippet") !== undefined && button(snippetForm, "Cancel").hidden);
+    side().querySelector('[aria-label="Edit snippet Load"]').click();
+    await check("snippet edit: form filled with the snippet", side().querySelector('[aria-label="Snippet name"]').value === "Load" && side().querySelector('[aria-label="Snippet command"]').value === "uptime" && button(snippetForm, "Save changes") !== undefined && !button(snippetForm, "Cancel").hidden);
+    button(snippetForm, "Cancel").click();
+    await check("snippet edit cancelled: form emptied, nothing changed", side().querySelector('[aria-label="Snippet command"]').value === "" && saved().join("|") === "Load|cd /var/www/site");
+    side().querySelector('[aria-label="Edit snippet Load"]').click();
+    side().querySelector('[aria-label="Snippet name"]').value = "Disk";
+    side().querySelector('[aria-label="Snippet command"]').value = "df -h";
+    snippetForm.requestSubmit();
+    await check("snippet edited in place", saved().join("|") === "Disk|cd /var/www/site" && localStorage.getItem("amarre.snippets") === '[{"name":"Disk","command":"df -h"},{"name":"","command":"cd /var/www/site"}]' && button(snippetForm, "Save snippet") !== undefined, localStorage.getItem("amarre.snippets"));
+    for (const node of side().querySelectorAll('.snippet-row [aria-label^="Delete snippet"]')) node.click();
     await check("snippets deleted", saved().length === 0 && localStorage.getItem("amarre.snippets") === "[]");
     press(leaves()[1], "Close pane");
     press(leaves()[0], "History and snippets");

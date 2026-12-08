@@ -1009,12 +1009,33 @@ async function toggleHistory(pane: Pane): Promise<void> {
 
   const name = el("input", { placeholder: "Name (optional)", ariaLabel: "Snippet name", maxLength: 60 });
   const command = el("input", { placeholder: "Command", ariaLabel: "Snippet command", required: true, spellcheck: false });
-  const add = el("form", { className: "snippet-add" }, name, command, el("button", { type: "submit", textContent: "Save snippet" }));
+  const submit = el("button", { type: "submit" });
+  const cancel = el("button", { type: "button", textContent: "Cancel" });
+  const add = el("form", { className: "snippet-add" }, name, command, submit, cancel);
+  /** Command of the snippet being edited in the form; `null` when the form adds a new one. */
+  let editing: string | null = null;
+  const edit = (snippet: Snippet | null) => {
+    editing = snippet?.command ?? null;
+    name.value = snippet?.name ?? "";
+    command.value = snippet?.command ?? "";
+    submit.textContent = snippet ? "Save changes" : "Save snippet";
+    cancel.hidden = snippet === null;
+    if (snippet) command.focus();
+  };
+  cancel.addEventListener("click", () => edit(null));
+  edit(null);
   add.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (command.value.trim() === "") return;
-    saveSnippet(name.value.trim(), command.value.trim());
-    name.value = command.value = "";
+    const changed = { name: name.value.trim(), command: command.value.trim() };
+    if (changed.command === "") return;
+    if (editing === null) {
+      saveSnippet(changed.name, changed.command);
+    } else {
+      // Edited in place: it keeps its rank, and takes the place of another snippet that had the new command.
+      const others = snippets().filter((each) => each.command !== changed.command || each.command === editing);
+      localStorage.setItem(SNIPPETS, JSON.stringify(others.map((each) => (each.command === editing ? changed : each))));
+    }
+    edit(null);
     render();
   });
 
@@ -1045,8 +1066,10 @@ async function toggleHistory(pane: Pane): Promise<void> {
             "div",
             { className: "snippet-row" },
             el("button", { type: "button", textContent: each.name || each.command, title: each.command, onclick: () => send(each.command) }),
+            iconButton(`Edit snippet ${each.name || each.command}`, "pencil", () => edit(each)),
             iconButton(`Delete snippet ${each.name || each.command}`, "trash", () => {
               localStorage.setItem(SNIPPETS, JSON.stringify(snippets().filter((other) => other.command !== each.command)));
+              if (editing === each.command) edit(null);
               render();
             }),
           ),
