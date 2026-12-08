@@ -88,6 +88,7 @@ fn target_through(host_id: &str, trust_fingerprint: Option<String>, answers: Vec
     let auth = match host.auth {
         HostAuth::Password => Auth::Password { password: secret.ok_or_else(|| ConnectError::other(format!("No password saved for {}", host.name)))? },
         HostAuth::Key { path } => Auth::Key { path, passphrase: secret },
+        HostAuth::Agent => Auth::Agent,
     };
     // The fingerprint the user accepted goes to every hop: it only ever matches the one server that shows this key.
     let via = match host.jump.filter(|jump| !jump.is_empty()) {

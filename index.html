@@ -131,9 +131,11 @@
             <select id="f-auth">
               <option value="password">Password</option>
               <option value="key">SSH key</option>
+              <option value="agent">SSH agent</option>
             </select>
           </label>
           <label class="wide" data-auth="password">Password <input id="f-password" type="password" /></label>
+          <p class="wide hint" data-auth="agent">The keys of the running agent are tried in turn: the OpenSSH Authentication Agent of Windows, or Pageant. Nothing is stored here.</p>
           <label class="wide" data-auth="key">
             Key
             <select id="f-key"></select>

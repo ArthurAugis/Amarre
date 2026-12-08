@@ -155,6 +155,21 @@
     await until("echo", () => screen().includes("hello"));
     await check("input sent back", true);
 
+    // --- SSH agent as the login method: nothing to type, nothing stored
+    $("#home-tab").click();
+    $("#new-host").click();
+    fillHost({ name: "With agent", address: "192.0.2.7", port: "22", user: "root", group: "", auth: "agent", passphrase: "typed then hidden" });
+    await check("agent: no password, key or passphrase field", ["f-password", "f-key", "f-passphrase"].every((id) => $(`#${id}`).closest("label").hidden) && !hostDialog.querySelector("p[data-auth=agent]").hidden);
+    await save();
+    await until("host with an agent listed", () => hostNames().includes("With agent"));
+    const agentHost = (await call("hosts_list")).find((host) => host.name === "With agent");
+    await check("agent saved as the login method, without a path", JSON.stringify(agentHost.auth) === '{"kind":"agent"}');
+    editRow("With agent");
+    await check("agent pre-selected on edit", $("#f-auth").value === "agent");
+    $("#delete-host").click();
+    $("#delete-host").click();
+    await until("host with an agent deleted", () => !hostNames().includes("With agent"));
+
     // --- jump host: a host reached through another one (here the same test server, twice)
     $("#home-tab").click();
     $("#new-host").click();
@@ -636,7 +651,7 @@
     const authList = $("#f-auth ~ .select-list");
     await check("native select hidden, button in its image", $("#f-auth").hidden && authButton.textContent === "Password" && $$("select:not([hidden])").length === 0, authButton.textContent);
     authButton.click();
-    await until("custom list open", () => authList.matches(":popover-open") && authList.querySelectorAll("[role=option]").length === 2);
+    await until("custom list open", () => authList.matches(":popover-open") && authList.querySelectorAll("[role=option]").length === 3);
     await check("current option marked, pointer cursor", authList.querySelector("[aria-selected=true]").textContent === "Password" && getComputedStyle(authList.querySelector("[role=option]")).cursor === "pointer");
     authList.querySelectorAll("[role=option]")[1].click();
     await check("choice carried over to the select and the form", $("#f-auth").value === "key" && authButton.textContent === "SSH key" && !$("#f-key").closest("label").hidden && !authList.matches(":popover-open"), authButton.textContent);

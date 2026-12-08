@@ -16,8 +16,49 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 // No `Debug` on these types: they carry secrets.
 pub enum Auth {
-    Password { password: String },
-    Key { path: String, passphrase: Option<String> },
+    Password {
+        password: String,
+    },
+    Key {
+        path: String,
+        passphrase: Option<String>,
+    },
+    /// The keys of a running SSH agent, which signs for them: the private halves never come here.
+    Agent,
+}
+
+type Agent = keys::agent::client::AgentClient<Box<dyn keys::agent::client::AgentStream + Send + Unpin>>;
+
+/// The OpenSSH agent of Windows (or the pipe `SSH_AUTH_SOCK` names), failing that Pageant.
+async fn running_agent() -> Result<Agent, ConnectError> {
+    use keys::agent::client::AgentClient;
+    let pipe = std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| String::from(r"\\.\pipe\openssh-ssh-agent"));
+    if let Ok(agent) = AgentClient::connect_named_pipe(&pipe).await {
+        return Ok(agent.dynamic());
+    }
+    let pageant = AgentClient::connect_pageant().await;
+    pageant
+        .map(AgentClient::dynamic)
+        .map_err(|_| ConnectError::other("No SSH agent is running: start the OpenSSH Authentication Agent service, or Pageant"))
+}
+
+/// Offers each key of the agent in turn, as `ssh` does, until the server takes one.
+/// Limitation: a server counts each refused key as a failed attempt (`MaxAuthTries`, 6 by default):
+/// with many keys in the agent, the right one may never be reached.
+async fn agent_auth(session: &mut Connection, user: &str, agent: &mut Agent) -> Result<client::AuthResult, ConnectError> {
+    let agent_error = |error: &dyn std::fmt::Display| ConnectError::other(format!("SSH agent: {error}"));
+    let identities = agent.request_identities().await.map_err(|error| agent_error(&error))?;
+    let mut last = None;
+    for identity in identities {
+        let hash = session.best_supported_rsa_hash().await.map_err(ConnectError::other)?.flatten();
+        let result = session.authenticate_publickey_with(user, identity.public_key().into_owned(), hash, agent).await;
+        let result = result.map_err(|error| agent_error(&error))?;
+        if result.success() {
+            return Ok(result);
+        }
+        last = Some(result);
+    }
+    last.ok_or_else(|| ConnectError::other("The SSH agent holds no key: add one with ssh-add, or load one in Pageant"))
 }
 
 pub struct Target {
@@ -175,16 +216,16 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
     let auth = match target.auth {
         Auth::Password { password } => {
             saved_password = Some(password.clone());
-            session.authenticate_password(&target.user, password).await
+            session.authenticate_password(&target.user, password).await.map_err(&explain)?
         }
+        Auth::Agent => agent_auth(&mut session, &target.user, &mut running_agent().await?).await?,
         Auth::Key { path, passphrase } => {
             let key = keys::load_secret_key(expand_home(&path), passphrase.as_deref())
                 .map_err(|error| ConnectError::other(format!("Cannot read key: {error}")))?;
             let hash = session.best_supported_rsa_hash().await.map_err(&explain)?.flatten();
-            session.authenticate_publickey(&target.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await
+            session.authenticate_publickey(&target.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await.map_err(&explain)?
         }
-    }
-    .map_err(&explain)?;
+    };
     match auth {
         client::AuthResult::Success => Ok(session),
         // Password or key alone is not enough (one-time code), or the server only takes passwords as questions (PAM).
@@ -444,6 +485,39 @@ mod tests {
         // Both trusted: a command runs on the host behind, through the jump host.
         assert!(!through(Some(fingerprint), "secret").await.unwrap().is_empty());
         assert_eq!(through(None, "faux").await.err(), Some(ConnectError::other("Jump host: authentication refused")));
+    }
+
+    #[tokio::test]
+    async fn a_key_held_by_an_agent_logs_in_and_an_empty_agent_says_so() {
+        use keys::agent::client::AgentClient;
+        let port = start_server().await;
+        let file = known_hosts_file("agent");
+        known_hosts::learn_known_hosts_path(HOST, port, testserver::host_key().public_key(), &file).unwrap();
+
+        // An in-memory agent, on a pipe of this process instead of the one of Windows.
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let incoming = Box::pin(futures::stream::once(async { Ok(theirs) }));
+        tokio::spawn(keys::agent::server::serve(incoming, ()));
+        let mut agent = AgentClient::connect(ours).dynamic();
+
+        // A password that would be refused: only the agent can open the session below.
+        let mut plain = target(port, "faux", None);
+        plain.auth = Auth::Key { path: String::from("C:\\absent"), passphrase: None };
+        assert!(open(plain, file.clone()).await.is_err());
+
+        // A session not logged in yet.
+        async fn connect(port: u16, file: PathBuf) -> Connection {
+            let handler = Handler { host: HOST.into(), port, trust_fingerprint: None, known_hosts_file: file, rejection: Arc::default(), _via: None };
+            client::connect(Arc::new(client::Config::default()), (HOST, port), handler).await.unwrap()
+        }
+        let mut session = connect(port, file.clone()).await;
+        let empty = agent_auth(&mut session, "test", &mut agent).await;
+        assert!(matches!(empty, Err(ConnectError::Other { message }) if message.starts_with("The SSH agent holds no key")));
+
+        agent.add_identity(&other_key(3), &[]).await.unwrap();
+        let mut session = connect(port, file).await;
+        assert!(agent_auth(&mut session, "test", &mut agent).await.unwrap().success());
+        assert!(session.channel_open_session().await.is_ok());
     }
 
     #[tokio::test]

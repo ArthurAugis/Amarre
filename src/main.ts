@@ -11,7 +11,7 @@ import { type FilesView, mountFiles } from "./files";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 import { importTunnels, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
-type HostAuth = { kind: "password" } | { kind: "key"; path: string };
+type HostAuth = { kind: "password" } | { kind: "key"; path: string } | { kind: "agent" };
 
 interface KeyInfo {
   name: string;
@@ -467,7 +467,8 @@ hostForm.addEventListener("submit", async (event) => {
     return;
   }
   // Empty field: secret unchanged, unless the authentication type changes (the old one is then erased).
-  const secret = secretField.value !== "" ? secretField.value : kindChanged ? "" : null;
+  // An agent keeps its own secrets: whatever was typed in a field now hidden is not saved.
+  const secret = secretField.value !== "" && kind !== "agent" ? secretField.value : kindChanged ? "" : null;
   const host: Host = {
     id: editing?.id ?? crypto.randomUUID(),
     name: field.name.value.trim(),
@@ -476,7 +477,7 @@ hostForm.addEventListener("submit", async (event) => {
     user: field.user.value.trim(),
     group: field.group.value.trim(),
     color: hostForm.querySelector<HTMLInputElement>("[name=f-color]:checked")!.value,
-    auth: kind === "password" ? { kind } : { kind, path: field.key.value || field.keyPath.value.trim() },
+    auth: kind === "key" ? { kind, path: field.key.value || field.keyPath.value.trim() } : { kind },
     jump: field.jump.value || null,
   };
   try {

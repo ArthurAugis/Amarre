@@ -20,7 +20,11 @@ static WRITING: Mutex<()> = Mutex::new(());
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HostAuth {
     Password,
-    Key { path: String },
+    Key {
+        path: String,
+    },
+    /// A key held by the SSH agent running on this machine (OpenSSH agent or Pageant).
+    Agent,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -125,6 +125,7 @@ name = "amarre"
 version = "0.1.1"
 dependencies = [
  "age",
+ "futures",
  "getrandom 0.4.3",
  "junction",
  "keyring-core",
