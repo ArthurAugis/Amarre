@@ -592,6 +592,18 @@
     await check("history filtered", past().join() === "php artisan migrate --force", past().join());
     leaves()[0].querySelector(".history-list button").click();
     await until("command placed in the terminal", () => screen().includes("php artisan migrate --force"));
+    // Typed in this terminal: listed first at once, without waiting for the shell to write its history file.
+    historyFilter.value = "";
+    historyFilter.dispatchEvent(new Event("input", { bubbles: true }));
+    leaves()[0].querySelector(".xterm-helper-textarea").focus();
+    type("\r");
+    await sleep(300);
+    await check("history: a line without a prompt is not a command", past().length === 3, past().join("|"));
+    type("user@host:~$ git status > out.txt");
+    await until("typed command echoed", () => screen().includes("git status > out.txt"));
+    type("\r");
+    await until("history: command of the open session listed first", () => past()[0] === "git status > out.txt", 5000);
+    await check("history: typed command added once, remote ones kept", past().length === 4 && past()[1] === "tail -f storage/logs/laravel.log", past().join("|"));
     press(leaves()[0], "Command history");
     await check("history panel closed", leaves()[0].querySelector(".history") === null);
     $(".tab-close").click();

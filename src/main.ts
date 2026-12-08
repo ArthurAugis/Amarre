@@ -805,7 +805,33 @@ function showPicker(pane: Pane): void {
 
 // ------------------------------------------------------------- history
 
-/** Side panel of a terminal: the account's past commands. A click types one at the prompt, without running it. */
+/** Commands run from this window's terminals, most recent first, by host identifier. Kept in memory only. */
+const typedCommands = new Map<string, string[]>();
+
+/**
+ * Called when Enter is pressed: notes the command on the line of the cursor, read from the screen so that
+ * completed and recalled commands are seen as run. The remote history file only gets them when the shell exits.
+ */
+// Limitation: the command is what follows the first `$`, `#`, `%`, `>` or `❯` and a space. A line without such a prompt
+// (a password, a program's own input) is ignored; an unusual prompt hides its commands until the shell writes its history.
+function noteCommand(pane: Pane): void {
+  const buffer = pane.term?.buffer.active;
+  if (!buffer || !pane.host || buffer.type !== "normal") return;
+  let row = buffer.baseY + buffer.cursorY;
+  while (row > 0 && buffer.getLine(row)?.isWrapped) row--;
+  let line = buffer.getLine(row)?.translateToString(true) ?? "";
+  while (buffer.getLine(++row)?.isWrapped) line += buffer.getLine(row)!.translateToString(true);
+  const command = /^[^$#%>❯]*[$#%>❯]\s(.*)$/.exec(line)?.[1].trim();
+  if (!command) return;
+  const known = typedCommands.get(pane.host.id) ?? [];
+  typedCommands.set(pane.host.id, [command, ...known.filter((each) => each !== command)].slice(0, 500));
+  for (const tab of tabs) for (const other of panesOf(tab)) if (other.host?.id === pane.host.id) other.history?.dispatchEvent(new Event("typed"));
+}
+
+/**
+ * Side panel of a terminal: the commands run in this window's terminals, then the account's past ones.
+ * A click types one at the prompt, without running it.
+ */
 async function toggleHistory(pane: Pane): Promise<void> {
   if (pane.history) {
     pane.history.remove();
@@ -822,7 +848,8 @@ async function toggleHistory(pane: Pane): Promise<void> {
   let commands: string[] = [];
   const render = (note = "") => {
     const typed = filter.value.trim().toLowerCase();
-    const shown = commands.filter((command) => command.toLowerCase().includes(typed));
+    const recent = typedCommands.get(pane.host!.id) ?? [];
+    const shown = [...recent, ...commands.filter((command) => !recent.includes(command))].filter((command) => command.toLowerCase().includes(typed));
     if (note || shown.length === 0) return list.replaceChildren(el("p", { className: "hint", textContent: note || "No commands." }));
     list.replaceChildren(
       ...shown.map((command) =>
@@ -839,14 +866,18 @@ async function toggleHistory(pane: Pane): Promise<void> {
       ),
     );
   };
-  filter.addEventListener("input", () => render());
-  render("Loading history");
+  let note = "Loading history";
+  filter.addEventListener("input", () => render(note));
+  panel.addEventListener("typed", () => render());
+  render(note);
   try {
     commands = await invoke<string[]>("ssh_history", { hostId: pane.host.id });
-    render();
+    note = "";
   } catch (error) {
-    render(describe(error as ConnectError));
+    // The commands of this window stay available without the remote file.
+    note = typedCommands.has(pane.host.id) ? "" : describe(error as ConnectError);
   }
+  render(note);
 }
 
 function startFiles(pane: Pane, host: Host | null, path?: string): void {
@@ -892,6 +923,7 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
   pane.observer.observe(screen);
 
   term.onData((data) => {
+    if (data === "\r") noteCommand(pane);
     if (pane.sessionId !== null) invoke("ssh_write", { id: pane.sessionId, data });
     else if (data === "\r" && !pane.connecting) connect(pane);
   });

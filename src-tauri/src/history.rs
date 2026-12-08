@@ -1,6 +1,6 @@
 //! Command history of the remote account, read from the shell's own history files.
-//! Limitation: a shell writes its history file when it exits (bash, by default), so the commands typed
-//! in the terminals still open are not there yet. Track typed lines client-side if that gap matters.
+//! A shell writes its history file when it exits (bash, by default): the commands typed in the terminals
+//! still open are not there yet. The interface adds those it saw run in its own terminals.
 
 /// Read-only. Whatever shell is installed, missing files are skipped silently.
 pub const COMMAND: &str = "cat ~/.bash_history ~/.zsh_history ~/.local/share/fish/fish_history 2>/dev/null | tail -n 3000";
