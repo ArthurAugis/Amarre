@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import { el, icon, iconButton } from "./dom";
 
-type Tunnel = { id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number };
+export type Tunnel = { id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number };
 type HostRef = { id: string; name: string };
 
 const KEY = "amarre.tunnels";
@@ -19,6 +19,16 @@ function stored(): Tunnel[] {
   } catch {
     return [];
   }
+}
+
+/** Tunnels as they go into an export file. */
+export const savedTunnels = stored;
+
+/** Adds the tunnels of an import file; one already here (same identifier) is replaced. Returns how many came in. */
+export function importTunnels(incoming: Tunnel[]): number {
+    const kept = stored().filter((each) => !incoming.some((other) => other.id === each.id));
+    if (incoming.length > 0) localStorage.setItem(KEY, JSON.stringify([...kept, ...incoming]));
+    return incoming.length;
 }
 
 /** Builds the page in `root`; returns what redraws it (the hosts changed, the page is shown). */

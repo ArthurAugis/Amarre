@@ -1012,14 +1012,20 @@
     themeName.value = "Abysse";
     themeName.dispatchEvent(new Event("change", { bubbles: true }));
     await check("theme renamed and saved", themeCard("Abysse") !== undefined && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030");
+    // A snippet and a tunnel travel in the same file as the theme.
+    localStorage.setItem("amarre.snippets", JSON.stringify([{ name: "Deploy", command: "php artisan migrate" }]));
+    const carried = { id: "t-1", hostId: (await call("hosts_list"))[0].id, localPort: 47616, remoteHost: "localhost", remotePort: 5432 };
+    localStorage.setItem("amarre.tunnels", JSON.stringify([carried]));
     $("#export-hosts").click();
     set("x-kind", "plain");
     $("#x-kind").dispatchEvent(new Event("change"));
     set("x-path", `${home}\\themes.json`);
     run(exportDialog);
     await until("export with a custom theme", () => said(exportDialog).startsWith("Exported"));
-    await check("export: custom theme included", said(exportDialog) === "Exported: 1 host, no secrets, 1 theme.", said(exportDialog));
+    await check("export: custom theme, snippet and tunnel included", said(exportDialog) === "Exported: 1 host, no secrets, 1 theme, 1 snippet, 1 tunnel.", said(exportDialog));
     exportDialog.querySelector("button[value=cancel]").click();
+    localStorage.removeItem("amarre.snippets");
+    localStorage.removeItem("amarre.tunnels");
     const ratio = devicePixelRatio;
     const sizeButton = (label) => $$("#settings .segmented button").find((node) => node.textContent === label);
     sizeButton("125 %").click();
@@ -1038,9 +1044,16 @@
     await until("import with a custom theme", () => said(importDialog).startsWith("Imported"), 60000);
     await check(
       "import: custom theme back, not applied by itself",
-      said(importDialog) === "Imported: 0 hosts added, 1 updated, 0 secrets, 0 keys, 1 theme." && themeCard("Abysse") !== undefined && cssVar("--bg") === "#1d2033" && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030",
+      said(importDialog) === "Imported: 0 hosts added, 1 updated, 0 secrets, 0 keys, 1 theme, 1 snippet, 1 tunnel." && themeCard("Abysse") !== undefined && cssVar("--bg") === "#1d2033" && JSON.parse(localStorage.getItem("amarre.settings")).custom[0].colors.bg === "#102030",
       said(importDialog),
     );
+    await check(
+      "import: snippet and tunnel back",
+      localStorage.getItem("amarre.snippets") === '[{"name":"Deploy","command":"php artisan migrate"}]' && localStorage.getItem("amarre.tunnels") === JSON.stringify([carried]),
+      `${localStorage.getItem("amarre.snippets")} ${localStorage.getItem("amarre.tunnels")}`,
+    );
+    localStorage.removeItem("amarre.snippets");
+    localStorage.removeItem("amarre.tunnels");
     importDialog.querySelector("button[value=cancel]").click();
     themeCard("Abysse").click();
     button($(".theme-editor"), "Delete theme").click();

@@ -614,10 +614,10 @@ fn key_delete(name: String) -> Result<(), String> {
     keys::remove(&dir, &name)
 }
 
-/// Without a passphrase: hosts and themes, in plain text. With one: secrets and keys too, encrypted.
+/// Without a passphrase: hosts, themes, snippets and tunnels, in plain text. With one: secrets and keys too, encrypted.
 #[tauri::command(async)]
-fn bundle_export(path: String, passphrase: Option<String>, themes: Vec<bundle::Theme>) -> Result<bundle::Exported, String> {
-    bundle::export(&hosts::default_file()?, path.as_ref(), passphrase.as_deref(), themes)
+fn bundle_export(path: String, passphrase: Option<String>, extras: bundle::Extras) -> Result<bundle::Exported, String> {
+    bundle::export(&hosts::default_file()?, path.as_ref(), passphrase.as_deref(), extras)
 }
 
 #[tauri::command(async)]

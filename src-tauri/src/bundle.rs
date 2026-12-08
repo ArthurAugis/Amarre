@@ -1,7 +1,7 @@
 //! Export and import of hosts in a file, the only way to move them from one machine to another.
 //!
 //! Two forms:
-//! - plain JSON: hosts and custom themes, never a secret or a key;
+//! - plain JSON: hosts, custom themes, snippets and tunnels, never a secret or a key;
 //! - passphrase-encrypted file (age format): the same, plus passwords, passphrases and private keys.
 //!
 //! Import merges: nothing already saved is removed.
@@ -45,6 +45,50 @@ impl Theme {
     }
 }
 
+/// A saved command. Carried as it is: it only ever runs when the user picks it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snippet {
+    name: String,
+    command: String,
+}
+
+/// A local port forwarding, tied to a host by its identifier.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tunnel {
+    id: String,
+    host_id: String,
+    local_port: u16,
+    remote_host: String,
+    remote_port: u16,
+}
+
+/// What the interface keeps on its side (local storage): handed over on export, handed back on import.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Extras {
+    #[serde(default)]
+    pub themes: Vec<Theme>,
+    #[serde(default)]
+    pub snippets: Vec<Snippet>,
+    #[serde(default)]
+    pub tunnels: Vec<Tunnel>,
+}
+
+impl Extras {
+    fn validate(&self) -> Result<(), String> {
+        let within = |text: &str, most: usize| !text.is_empty() && text.chars().count() <= most;
+        self.themes.iter().try_for_each(Theme::validate)?;
+        if !self.snippets.iter().all(|snippet| within(&snippet.name, 200) && within(&snippet.command, 20_000)) {
+            return Err(String::from("Invalid snippet"));
+        }
+        let sound = |tunnel: &Tunnel| within(&tunnel.id, 64) && within(&tunnel.host_id, 200) && within(&tunnel.remote_host, 255);
+        if !self.tunnels.iter().all(|tunnel| sound(tunnel) && tunnel.local_port > 0 && tunnel.remote_port > 0) {
+            return Err(String::from("Invalid tunnel"));
+        }
+        Ok(())
+    }
+}
+
 /// `secrets` and `keys` are indexed by host identifier; empty in a plain export.
 #[derive(Serialize, Deserialize)]
 struct Bundle {
@@ -54,8 +98,8 @@ struct Bundle {
     secrets: BTreeMap<String, String>,
     #[serde(default)]
     keys: BTreeMap<String, KeyFile>,
-    #[serde(default)]
-    themes: Vec<Theme>,
+    #[serde(flatten)]
+    extras: Extras,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +108,8 @@ pub struct Exported {
     pub secrets: usize,
     pub keys: usize,
     pub themes: usize,
+    pub snippets: usize,
+    pub tunnels: usize,
     /// Keys that could not be included, with the reason.
     pub missing: Vec<String>,
 }
@@ -74,8 +120,9 @@ pub struct Imported {
     pub updated: usize,
     pub secrets: usize,
     pub keys: usize,
-    /// Handed back to the interface, which stores them.
-    pub themes: Vec<Theme>,
+    /// Handed back to the interface, which stores them. The tunnels name the hosts as they are saved here.
+    #[serde(flatten)]
+    pub extras: Extras,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -99,10 +146,10 @@ fn expand_home(path: &str) -> std::path::PathBuf {
     }
 }
 
-/// Without a passphrase: plain JSON, hosts and themes only. With one: everything, encrypted.
-pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>, themes: Vec<Theme>) -> Result<Exported, String> {
+/// Without a passphrase: plain JSON, without any secret or key. With one: everything, encrypted.
+pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>, extras: Extras) -> Result<Exported, String> {
     let hosts = hosts::load(hosts_file)?;
-    let mut bundle = Bundle { amarre: FORMAT, hosts, secrets: BTreeMap::new(), keys: BTreeMap::new(), themes };
+    let mut bundle = Bundle { amarre: FORMAT, hosts, secrets: BTreeMap::new(), keys: BTreeMap::new(), extras };
     let mut missing = Vec::new();
 
     let bytes = match passphrase {
@@ -132,7 +179,15 @@ pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>, t
         }
     };
     std::fs::write(destination, bytes).map_err(|error| format!("Cannot write export: {error}"))?;
-    Ok(Exported { hosts: bundle.hosts.len(), secrets: bundle.secrets.len(), keys: bundle.keys.len(), themes: bundle.themes.len(), missing })
+    Ok(Exported {
+        hosts: bundle.hosts.len(),
+        secrets: bundle.secrets.len(),
+        keys: bundle.keys.len(),
+        themes: bundle.extras.themes.len(),
+        snippets: bundle.extras.snippets.len(),
+        tunnels: bundle.extras.tunnels.len(),
+        missing,
+    })
 }
 
 /// The imported file comes from outside: its names must never be used as paths as they are.
@@ -164,9 +219,7 @@ pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Opt
     for host in &bundle.hosts {
         host.validate().map_err(|error| ImportError::other(format!("{}: {error}", host.name)))?;
     }
-    for theme in &bundle.themes {
-        theme.validate().map_err(ImportError::other)?;
-    }
+    bundle.extras.validate().map_err(ImportError::other)?;
 
     let mut keys = 0;
     for host in &mut bundle.hosts {
@@ -188,8 +241,14 @@ pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Opt
             secrets += 1;
         }
     }
+    // A host already saved here under another identifier keeps it: its tunnels follow.
+    for tunnel in &mut bundle.extras.tunnels {
+        if let Some((_, local_id, _)) = merged.iter().find(|(bundle_id, _, _)| *bundle_id == tunnel.host_id) {
+            tunnel.host_id = local_id.clone();
+        }
+    }
     let added = merged.iter().filter(|(_, _, added)| *added).count();
-    Ok(Imported { added, updated: merged.len() - added, secrets, keys, themes: bundle.themes })
+    Ok(Imported { added, updated: merged.len() - added, secrets, keys, extras: bundle.extras })
 }
 
 #[cfg(test)]
@@ -233,8 +292,8 @@ mod tests {
         hosts::set_secret("b-key", "passphrase de clé").unwrap();
 
         let file = dir.join("export.amarre");
-        assert!(export(&here, &file, Some("court"), Vec::new()).is_err());
-        let exported = export(&here, &file, Some("une passphrase longue"), Vec::new()).unwrap();
+        assert!(export(&here, &file, Some("court"), Extras::default()).is_err());
+        let exported = export(&here, &file, Some("une passphrase longue"), Extras::default()).unwrap();
         assert_eq!((exported.hosts, exported.secrets, exported.keys, exported.missing.len()), (3, 2, 1, 1), "{exported:?}");
 
         // Nothing readable in the file.
@@ -255,7 +314,7 @@ mod tests {
         assert_eq!(hosts::load(&there).unwrap().len(), 1);
 
         let imported = import(&there, &keys_dir, &file, Some("une passphrase longue")).unwrap();
-        assert_eq!(imported, Imported { added: 3, updated: 0, secrets: 2, keys: 1, themes: Vec::new() });
+        assert_eq!(imported, Imported { added: 3, updated: 0, secrets: 2, keys: 1, extras: Extras::default() });
         assert_eq!(hosts::load(&there).unwrap().len(), 4);
         assert_eq!(hosts::secret("b-pass").unwrap().as_deref(), Some("mot de passe"));
         assert_eq!(hosts::secret("b-key").unwrap().as_deref(), Some("passphrase de clé"));
@@ -283,8 +342,17 @@ mod tests {
             name: String::from("Mine"),
             colors: BTreeMap::from([(String::from("bg"), String::from("#102030"))]),
         };
-        let exported = export(&here, &file, None, vec![theme.clone()]).unwrap();
-        assert_eq!(exported.themes, 1);
+        let snippet = Snippet { name: String::from("Deploy"), command: String::from("php artisan migrate --force") };
+        let tunnel = |host_id: &str| Tunnel {
+            id: "t-1".into(),
+            host_id: host_id.into(),
+            local_port: 5432,
+            remote_host: "localhost".into(),
+            remote_port: 5432,
+        };
+        let extras = Extras { themes: vec![theme.clone()], snippets: vec![snippet.clone()], tunnels: vec![tunnel("p-a")] };
+        let exported = export(&here, &file, None, extras).unwrap();
+        assert_eq!((exported.themes, exported.snippets, exported.tunnels), (1, 1, 1));
         assert_eq!((exported.hosts, exported.secrets, exported.keys), (1, 0, 0));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("prod.example") && !text.contains("tres-secret"));
@@ -295,7 +363,9 @@ mod tests {
         hosts::upsert(&there, host("p-c", "Sans rapport", "autre.example", HostAuth::Password)).unwrap();
         hosts::set_secret("p-b", "secret local").unwrap();
         let imported = import(&there, &dir.join("keys"), &file, None).unwrap();
-        assert_eq!(imported, Imported { added: 0, updated: 1, secrets: 0, keys: 0, themes: vec![theme] });
+        // The tunnel went through "p-a", which is "p-b" on this machine.
+        let extras = Extras { themes: vec![theme], snippets: vec![snippet], tunnels: vec![tunnel("p-b")] };
+        assert_eq!(imported, Imported { added: 0, updated: 1, secrets: 0, keys: 0, extras });
         let names: Vec<String> = hosts::load(&there).unwrap().into_iter().map(|host| format!("{}={}", host.id, host.name)).collect();
         assert_eq!(names, ["p-b=Prod", "p-c=Sans rapport"]);
         assert_eq!(hosts::secret("p-b").unwrap().as_deref(), Some("secret local"));
@@ -316,6 +386,8 @@ mod tests {
         let invalid = r#"{"amarre":1,"hosts":[{"id":"x","name":"","address":"a","port":22,"user":"u","auth":{"kind":"password"}}]}"#;
         assert!(matches!(import(&there, &keys_dir, &write(invalid), None), Err(ImportError::Other { .. })));
         // A theme colour ends up in a style sheet: only `#rrggbb` passes.
+        let no_port = r#"{"amarre":1,"hosts":[],"tunnels":[{"id":"t","hostId":"h","localPort":0,"remoteHost":"localhost","remotePort":80}]}"#;
+        assert!(matches!(import(&there, &keys_dir, &write(no_port), None), Err(ImportError::Other { .. })));
         let styled = r##"{"amarre":1,"hosts":[],"themes":[{"id":"x","name":"x","colors":{"bg":"red;background:url(//example.invalid)"}}]}"##;
         assert!(matches!(import(&there, &keys_dir, &write(styled), None), Err(ImportError::Other { .. })));
         assert!(!there.exists());

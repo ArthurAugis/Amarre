@@ -9,7 +9,7 @@ import { Terminal } from "@xterm/xterm";
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
 import { type FilesView, mountFiles } from "./files";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
-import { mountTunnels } from "./tunnels";
+import { importTunnels, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string };
 
@@ -562,14 +562,19 @@ byId("export-form").addEventListener("submit", async (event) => {
   if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, "The two passphrases differ");
   say(exportMessage, "Exporting", true);
   try {
-    const result = await invoke<{ hosts: number; secrets: number; keys: number; themes: number; missing: string[] }>("bundle_export", {
+    const result = await invoke<{ hosts: number; secrets: number; keys: number; themes: number; snippets: number; tunnels: number; missing: string[] }>("bundle_export", {
       path: exportPath.value.trim(),
       passphrase: full ? passphrase : null,
-      themes: customThemes(),
+      extras: { themes: customThemes(), snippets: snippets(), tunnels: savedTunnels() },
     });
     const content = full ? `, ${plural(result.secrets, "secret", "secrets")}, ${plural(result.keys, "key", "keys")}` : ", no secrets";
-    const themes = result.themes > 0 ? `, ${plural(result.themes, "theme", "themes")}` : "";
-    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}${themes}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
+    const extras = [
+      [result.themes, "theme", "themes"],
+      [result.snippets, "snippet", "snippets"],
+      [result.tunnels, "tunnel", "tunnels"],
+    ] as const;
+    const more = extras.filter(([count]) => count > 0).map(([count, one, many]) => `, ${plural(count, one, many)}`).join("");
+    say(exportMessage, `Exported: ${plural(result.hosts, "host", "hosts")}${content}${more}. ${result.missing.join("; ")}`.trim(), result.missing.length === 0);
   } catch (error) {
     say(exportMessage, String(error));
   }
@@ -616,7 +621,7 @@ byId("import-form").addEventListener("submit", async (event) => {
     return;
   }
   try {
-    const result = await invoke<{ added: number; updated: number; secrets: number; keys: number; themes: Parameters<typeof importThemes>[0] }>("bundle_import", {
+    const result = await invoke<{ added: number; updated: number; secrets: number; keys: number; themes: Parameters<typeof importThemes>[0]; snippets: Snippet[]; tunnels: Tunnel[] }>("bundle_import", {
       path: importPath.value.trim(),
       passphrase: importPassphrase.value || null,
     });
@@ -628,6 +633,9 @@ byId("import-form").addEventListener("submit", async (event) => {
     ];
     const themes = importThemes(result.themes);
     if (themes > 0) parts.push(plural(themes, "theme", "themes"));
+    for (const snippet of result.snippets) saveSnippet(snippet.name, snippet.command);
+    if (result.snippets.length > 0) parts.push(plural(result.snippets.length, "snippet", "snippets"));
+    if (importTunnels(result.tunnels) > 0) parts.push(plural(result.tunnels.length, "tunnel", "tunnels"));
     say(importMessage, `Imported: ${parts.join(", ")}.`, true);
     await refreshKeys();
     await refreshHosts();
