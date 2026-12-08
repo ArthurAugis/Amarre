@@ -1,5 +1,5 @@
 //! Command history of the remote account, read from the shell's own history files.
-//! ponytail: a shell writes its history file when it exits (bash, by default), so the commands typed
+//! Limitation: a shell writes its history file when it exits (bash, by default), so the commands typed
 //! in the terminals still open are not there yet. Track typed lines client-side if that gap matters.
 
 /// Read-only. Whatever shell is installed, missing files are skipped silently.

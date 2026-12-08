@@ -220,7 +220,7 @@ impl Fs {
                 }
             }
             Fs::Remote(remote) => {
-                // ponytail: OpenSSH argument order (target then link), the reverse of the SFTP standard.
+                // Note: OpenSSH argument order (target then link), the reverse of the SFTP standard.
                 // A server following the standard to the letter would create the link backwards; the read-back below detects it.
                 remote.sftp.symlink(target, link).await.map_err(text)?;
                 match self.read_link(link).await {

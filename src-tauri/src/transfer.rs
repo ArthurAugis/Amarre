@@ -90,7 +90,7 @@ fn should_write(policy: OnConflict, source: &Meta, existing: Option<&Meta>) -> b
     }
 }
 
-// ponytail: a remote file name containing `\` is read as two components. Rare on POSIX;
+// Limitation: a remote file name containing `\` is read as two components. Rare on POSIX;
 // handle it per file system if it ever comes up.
 fn components(path: &str) -> Vec<&str> {
     path.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".").collect()

@@ -72,7 +72,7 @@ pub fn add(dir: &Path, name: &str, text: &str) -> Result<KeyInfo, String> {
     info(&file).ok_or_else(|| String::from("Cannot read key"))
 }
 
-/// ponytail: generated keys are Ed25519 without passphrase, like `ssh-keygen -N ""`.
+/// Limitation: generated keys are Ed25519 without passphrase, like `ssh-keygen -N ""`.
 /// Add a passphrase prompt (ssh-key `encrypt`) if keys ever leave the user profile unencrypted.
 pub fn generate(dir: &Path, name: &str) -> Result<KeyInfo, String> {
     let mut seed = [0u8; 32];

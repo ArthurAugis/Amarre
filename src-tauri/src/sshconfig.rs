@@ -1,5 +1,5 @@
 //! Reads hosts from an OpenSSH client config (`~/.ssh/config`).
-//! ponytail: `Include` and `Match` blocks are ignored, and only `Host *` provides defaults.
+//! Limitation: `Include` and `Match` blocks are ignored, and only `Host *` provides defaults.
 //! Follow includes if a real config ever needs it.
 
 use std::collections::HashMap;

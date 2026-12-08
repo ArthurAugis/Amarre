@@ -126,7 +126,7 @@ async fn ssh_connect(
 }
 
 /// Hands a live session to another window: recent output is replayed there, then output follows.
-/// ponytail: a session that ends while its terminal is between two windows is reported as ended,
+/// Limitation: a session that ends while its terminal is between two windows is reported as ended,
 /// its last lines are not shown. Keep closed sinks until attached if that ever matters.
 #[tauri::command]
 fn ssh_attach(id: u32, on_event: Channel<InvokeResponseBody>, sessions: State<'_, Arc<Sessions>>) -> Result<(), String> {

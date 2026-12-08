@@ -101,7 +101,7 @@ export function onTheme(run: () => void): void {
 }
 
 /** xterm colours matching the app theme. */
-// ponytail: the 16 ANSI colours stay xterm's defaults, tuned for dark backgrounds; add them to Theme if a light theme needs them.
+// Limitation: the 16 ANSI colours stay xterm's defaults, tuned for dark backgrounds; add them to Theme if a light theme needs them.
 export function terminalTheme(): { background: string; foreground: string; cursor: string; cursorAccent: string; selectionBackground: string } {
   const { colors } = current();
   return { background: colors.bg, foreground: colors.text, cursor: colors.text, cursorAccent: colors.bg, selectionBackground: colors.raised };
