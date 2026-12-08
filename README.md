@@ -31,7 +31,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Login with the keys of a running SSH agent: the OpenSSH agent of Windows or Pageant, `ssh-agent` on Linux
 - Jump hosts (`ssh -J`): a host can be reached through another one, itself through another
 - Two-factor logins: one-time codes and other questions of the server (keyboard-interactive) are asked in a dialog
-- Hosts as cards, with groups, colours and search; groups and the hosts inside them are put in any order from their menu (right click); a host can be duplicated, password included
+- Hosts as cards, with groups, colours and search; groups and the hosts inside them are dragged by their grip into any order (or moved from their right-click menu); a host can be duplicated, password included
 - Startup command per host, typed in every terminal opened on it
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Authorise a key on a host in one click, like `ssh-copy-id`
@@ -145,7 +145,7 @@ This creates `src/locales/de.json` with every text of the interface. Then:
 2. Fill in the translations. `{0}`, `{1}` stand for values (a name, a number): keep them, in any order. A text left empty shows in English.
 3. Run `npm run i18n` again: it lists what is still to translate, and fails as long as something is missing.
 
-The language then shows in Settings by itself; it applies when Amarre restarts. Nothing is to be declared in the code.
+The language then shows in Settings by itself; choosing it there applies at once. Nothing is to be declared in the code.
 
 After changing texts in the code, `npm run i18n` updates every locale file: new texts are added empty, those no longer used are removed. In TypeScript, a text of the interface goes through `t("Delete {0}?", name)` (see `src/i18n.ts`); the texts of `index.html` are picked up as written, and so are the messages of the Rust side, which the interface translates when it shows them.
 

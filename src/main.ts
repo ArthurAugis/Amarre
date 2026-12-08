@@ -137,7 +137,25 @@ function hostRow(host: Host): HTMLElement {
     el("span", { className: "host-target", textContent: `${sftp ? "sftp" : "ssh"}, ${host.user}` }),
   );
   const row = el("div", { className: "host" }, open);
+  row.dataset.id = host.id;
   const siblings = hostOrder().filter((other) => other.group === host.group);
+  if (siblings.length > 1 && search.value.trim() === "")
+    row.prepend(
+      grip((down) =>
+        followDrag(
+          down,
+          row,
+          (under) => {
+            const target = under.closest<HTMLElement>(".host");
+            if (!target || target === row || target.parentElement !== row.parentElement) return;
+            // Takes the place of the card under the pointer, which slides to the side the dragged one came from.
+            if (target.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING) target.after(row);
+            else target.before(row);
+          },
+          () => storeOrder(HOST_ORDER, [...row.parentElement!.children].map((card) => (card as HTMLElement).dataset.id!)),
+        ),
+      ),
+    );
   row.addEventListener("contextmenu", (event) => moveMenu(event, HOST_ORDER, siblings.map((other) => other.id), host.id, t("Move left"), t("Move right")));
   if (sftp) return row;
   const edit = iconButton(t("Edit {0}", host.name), "pencil", () => editHost(host));
@@ -188,14 +206,12 @@ const hostOrder = (): Host[] => inOrder(HOST_ORDER, hosts, (host) => host.id, (h
  * Menu moving `key` one place among `keys`, the list as shown. The whole list is stored after the keys of the other lists:
  * only the order inside one list matters.
  */
-// Limitation: one place at a time, from the menu; no drag and drop.
 function moveMenu(event: MouseEvent, store: string, keys: string[], key: string, before: string, after: string): void {
   const at = keys.indexOf(key);
   const move = (to: number) => () => {
     const moved = [...keys];
     [moved[at], moved[to]] = [moved[to], moved[at]];
-    localStorage.setItem(store, JSON.stringify([...chosenOrder(store).filter((other) => !keys.includes(other)), ...moved]));
-    renderHosts();
+    storeOrder(store, moved);
   };
   const items: [string, () => void][] = [];
   if (at > 0) items.push([before, move(at - 1)]);
@@ -203,8 +219,67 @@ function moveMenu(event: MouseEvent, store: string, keys: string[], key: string,
   if (items.length > 0) contextMenu(event, items);
 }
 
+function storeOrder(store: string, keys: string[]): void {
+  localStorage.setItem(store, JSON.stringify([...chosenOrder(store).filter((other) => !keys.includes(other)), ...keys]));
+  renderHosts();
+}
+
+/** The handle a card or a group is dragged by. */
+function grip(start: (down: PointerEvent) => void): HTMLElement {
+  const handle = el("button", { type: "button", className: "grip", title: t("Drag to reorder"), ariaLabel: t("Drag to reorder") }, icon("grip"));
+  handle.addEventListener("pointerdown", start);
+  return handle;
+}
+
+/** From a press on a grip to the release: `over` gets what is under the pointer and moves `moved` there at once, `drop` keeps the result. */
+function followDrag(down: PointerEvent, moved: HTMLElement, over: (under: Element, y: number) => void, drop: () => void): void {
+  if (down.button !== 0) return;
+  down.preventDefault();
+  moved.classList.add("moving");
+  document.body.classList.add("dragging-order");
+  const move = (event: PointerEvent) => {
+    const under = document.elementFromPoint(event.clientX, event.clientY);
+    if (under) over(under, event.clientY);
+  };
+  const stop = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", stop);
+    window.removeEventListener("pointercancel", stop);
+    document.body.classList.remove("dragging-order");
+    drop();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
+}
+
 function groupTitle(name: string, order: string[]): HTMLElement {
   const title = el("h2", { textContent: name || t("Ungrouped") });
+  if (name !== "") title.dataset.group = name;
+  if (name !== "" && order.length > 1 && search.value.trim() === "")
+    title.prepend(
+      grip((down) =>
+        followDrag(
+          down,
+          title,
+          (under, y) => {
+            // A group is its title and the cards that follow it.
+            const part = under.closest<HTMLElement>("#hosts > h2, #hosts > .host-grid");
+            const target = part?.matches("h2") ? part : (part?.previousElementSibling as HTMLElement | null | undefined);
+            if (!target || target === title || target.dataset.group === undefined) return;
+            const cards = target.nextElementSibling!;
+            const below = Boolean(title.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+            // Past the middle of the other group only: groups of different heights would swap back and forth otherwise.
+            const middle = (target.getBoundingClientRect().top + cards.getBoundingClientRect().bottom) / 2;
+            if (below ? y < middle : y > middle) return;
+            const own = title.nextElementSibling!;
+            if (below) cards.after(title, own);
+            else target.before(title, own);
+          },
+          () => storeOrder(GROUP_ORDER, [...hostList.querySelectorAll<HTMLElement>("h2[data-group]")].map((each) => each.dataset.group!)),
+        ),
+      ),
+    );
   title.addEventListener("contextmenu", (event) => moveMenu(event, GROUP_ORDER, order, name, t("Move up"), t("Move down")));
   return title;
 }
@@ -440,6 +515,8 @@ function showSidebar(shown: boolean): void {
 menuToggle.addEventListener("click", () => showSidebar(sidebar.hidden !== false));
 showSidebar(localStorage.getItem("amarre.sidebar") !== "hidden");
 mountSettings(byId("settings"));
+// The cards hold texts glued by the code, which the change of language cannot translate where they stand.
+window.addEventListener("language", () => renderHosts());
 // Only the main window starts the tunnels marked Auto: the other windows would start them a second time.
 const renderTunnels = mountTunnels(
   byId("tunnels"),

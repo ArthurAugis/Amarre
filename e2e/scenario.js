@@ -134,6 +134,17 @@
     $$("[role=menuitem]")[0].click();
     await check("host moved before the other", hostNames().join("|") === "Throwaway|Local test", hostNames().join("|"));
     localStorage.setItem("amarre.hosts", "[]");
+    // The same by dragging a card by its grip onto the other one.
+    $("#search").dispatchEvent(new Event("input"));
+    await until("hosts by name again", () => hostNames().join("|") === "Local test|Throwaway" && $$("#hosts .host .grip").length === 2);
+    const onto = $$("#hosts .host")[0].getBoundingClientRect();
+    $$("#hosts .host .grip")[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: onto.x + onto.width / 2, clientY: onto.y + onto.height / 2 }));
+    await check("host dragged: the cards follow the pointer", hostNames().join("|") === "Throwaway|Local test", hostNames().join("|"));
+    window.dispatchEvent(new PointerEvent("pointerup", {}));
+    const hostIds = JSON.parse(localStorage.getItem("amarre.hosts"));
+    await check("host dropped: order stored, grips back", hostIds.length === 2 && hostNames().join("|") === "Throwaway|Local test" && !$("#hosts .moving") && $$("#hosts .host .grip").length === 2, JSON.stringify(hostIds));
+    localStorage.setItem("amarre.hosts", "[]");
     editRow("Throwaway");
     await check("key pre-filled on edit", $("#f-key-path").value === "C:\\key" && !$("#delete-host").hidden);
     $("#delete-host").click();
@@ -1114,16 +1125,17 @@
     await sleep(500);
     await check("interface size: 125 %", Math.abs(devicePixelRatio / ratio - 1.25) < 0.02 && sizeButton("125 %").ariaPressed === "true", String(devicePixelRatio / ratio));
     sizeButton("100 %").click();
-    // Languages: one per file of src/locales; the choice is saved and applies at the next launch.
+    // Languages: one per file of src/locales; the choice is saved and applies at once, without a restart.
     await check("language: English in use, French offered", sizeButton("English")?.ariaPressed === "true" && sizeButton("Fran\u00e7ais")?.ariaPressed === "false");
     sizeButton("Fran\u00e7ais").click();
+    const texts = () => [document.documentElement.lang, $("#settings h2").textContent, $("#new-host").textContent.trim(), $("#search").placeholder].join("|");
     await check(
-      "language saved, interface unchanged until the restart",
-      JSON.parse(localStorage.getItem("amarre.settings")).language === "fr" && sizeButton("Fran\u00e7ais").ariaPressed === "true" && $("#settings h2").textContent === "Language",
-      $("#settings h2").textContent,
+      "language saved, interface in French at once",
+      JSON.parse(localStorage.getItem("amarre.settings")).language === "fr" && sizeButton("Fran\u00e7ais").ariaPressed === "true" && texts() === "fr|Langue|Nouvel h\u00f4te|Rechercher des h\u00f4tes, adresses, groupes",
+      texts(),
     );
     sizeButton("English").click();
-    await check("language set back", JSON.parse(localStorage.getItem("amarre.settings")).language === "en");
+    await check("language set back, interface in English again", JSON.parse(localStorage.getItem("amarre.settings")).language === "en" && texts() === "en|Language|New host|Search hosts, addresses, groups", texts());
     await sleep(500);
     await check("interface size: back to 100 %", Math.abs(devicePixelRatio / ratio - 1) < 0.02, String(devicePixelRatio / ratio));
     button($(".theme-editor"), "Delete theme").click();

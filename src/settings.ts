@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { invoke } from "./backend";
 import { el, flyout } from "./dom";
-import { languages, t } from "./i18n";
+import { languages, setLanguage, t } from "./i18n";
 
 /** The colours a theme sets. The rest of the palette is derived from them in styles.css and in `apply`. */
 const KEYS = [
@@ -78,7 +78,7 @@ interface Settings {
   terminal: { font: string; size: number; scrollback: number; reconnect: boolean };
   /** Look for a newer release when the app starts. */
   updates: boolean;
-  /** Code of the interface language (see i18n.ts, which reads it when the window opens). */
+  /** Code of the interface language (see i18n.ts). */
   language: string;
 }
 
@@ -109,6 +109,7 @@ function luminance(hex: string): number {
 }
 
 function apply(): void {
+  setLanguage(settings.language);
   const { colors } = current();
   const root = document.documentElement.style;
   for (const [key] of KEYS) root.setProperty(`--${key}`, colors[key]);
@@ -364,7 +365,6 @@ function render(): void {
             languages.find((each) => each.code === settings.language) ?? languages[0],
             (each) => (settings.language = each.code),
           ),
-          el("p", { className: "hint", textContent: t("The language changes when Amarre restarts.") }),
         ]
       : []),
     el("h2", { textContent: t("Theme") }),

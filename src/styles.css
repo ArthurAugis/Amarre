@@ -464,6 +464,62 @@ button.nav-item:hover {
   margin-top: 18px;
 }
 
+/* Handle to drag a card or a group to another place: always shown, so that the order is seen to be free. */
+.grip {
+  flex: none;
+  width: 16px;
+  height: auto;
+  min-height: 20px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  opacity: 0.55;
+  cursor: grab;
+  touch-action: none;
+}
+
+.grip:hover,
+.grip:focus-visible,
+.moving > .grip {
+  color: var(--text);
+  background: none;
+  opacity: 1;
+}
+
+.grip svg.i {
+  width: 14px;
+  height: 14px;
+}
+
+.host > .grip {
+  margin-left: 4px;
+}
+
+.host > .grip + .host-open {
+  padding-left: 4px;
+}
+
+#hosts h2 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#hosts h2 > .grip {
+  margin-left: -4px;
+}
+
+.moving {
+  opacity: 0.6;
+}
+
+.dragging-order,
+.dragging-order * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 #hosts > .hint,
 #keys > .hint {
   padding: 24px 0;
