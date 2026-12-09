@@ -487,6 +487,8 @@
     eraser.click();
     await until("folder deleted", () => !names(remote).includes("trial2"));
     await check("remote deletion", names(remote) === "public,storage,.env,shared", names(remote));
+    const deleted = remote.querySelector(".files-message").textContent;
+    await check("deletion: files done out of the total", /^(\d+) of \1 files deleted$/.test(deleted), deleted);
 
     // --- drag from one pane to the other
     go(local, home);

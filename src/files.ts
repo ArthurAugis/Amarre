@@ -40,6 +40,8 @@ interface Report {
 
 interface Progress {
   copied: number;
+  done: number;
+  total: number;
   bytes: number;
   current: string;
   currentBytes: number;
@@ -590,9 +592,33 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
 
   async function removeNow(): Promise<void> {
     const names = [...selected];
-    await act(async () => {
-      for (const name of names) await invoke("fs_delete", { fs: view.fs, path: view.join(name) });
-    });
+    try {
+      // Counted first, so that the progress reads "done of total". A folder that cannot be read counts for one.
+      message.textContent = t("Counting the files to delete");
+      const counts = await Promise.all(
+        names.map(async (name) =>
+          entries.find((entry) => entry.name === name)?.kind === "dir"
+            ? (await invoke<[number, number]>("fs_size", { fs: view.fs, path: view.join(name) }).catch((): [number, number] => [0, 1]))[1]
+            : 1,
+        ),
+      );
+      const total = counts.reduce((sum, count) => sum + count, 0);
+      let done = 0;
+      const show = (count: number) => (message.textContent = t("Deleting: {0} of {1} files", Math.min(count, total), total));
+      show(0);
+      for (const [index, name] of names.entries()) {
+        // Inside a folder on a server, file by file; the bin of this computer takes a folder at once.
+        const onProgress = new Channel<number>();
+        onProgress.onmessage = (removed) => show(done + Math.min(removed, counts[index]));
+        await invoke("fs_delete", { fs: view.fs, path: view.join(name), onProgress });
+        done += counts[index];
+        show(done);
+      }
+      await load(view.path);
+      message.textContent = t("{0} of {1} files deleted", done, total);
+    } catch (error) {
+      message.textContent = String(error);
+    }
   }
 
   // The Delete button of the bar takes two clicks: the first asks for confirmation.
@@ -652,7 +678,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const onProgress = new Channel<Progress>();
     onProgress.onmessage = (step) => {
       const share = step.currentSize > 0 ? ` ${Math.round((100 * step.currentBytes) / step.currentSize)} %` : "";
-      progress.textContent = `${plural(step.copied, t("file"), t("files"))}, ${size(step.bytes)}: ${step.current.split(/[\\/]/).pop()}${share}`;
+      const name = step.current.split(/[\\/]/).pop();
+      progress.textContent = `${t("{0} of {1} files", step.done, Math.max(step.done, step.total))}, ${size(step.bytes)}${name ? `: ${name}${share}` : ""}`;
     };
     try {
       const options = { onConflict: onConflict.value, symlinks: symlinks.value };

@@ -72,6 +72,10 @@ pub struct Report {
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub copied: u32,
+    /// Files dealt with: copied, kept or failed. Can pass `total` when links are followed.
+    pub done: u32,
+    /// Files counted before the copy starts.
+    pub total: u32,
     pub bytes: u64,
     pub current: String,
     pub current_bytes: u64,
@@ -143,6 +147,7 @@ struct Job<'a> {
     on_progress: &'a (dyn Fn(Progress) + Send + Sync),
     report: Report,
     bytes: u64,
+    total: u32,
     last_tick: Instant,
     /// Created last, once their targets are copied.
     links: Vec<PendingLink>,
@@ -158,7 +163,16 @@ impl Job<'_> {
     fn tick(&mut self, current: &str, current_bytes: u64, current_size: u64, force: bool) {
         if force || self.last_tick.elapsed() >= Duration::from_millis(100) {
             self.last_tick = Instant::now();
-            (self.on_progress)(Progress { copied: self.report.copied, bytes: self.bytes, current: current.to_string(), current_bytes, current_size });
+            let done = self.report.copied + self.report.kept + self.report.failed.len() as u32;
+            (self.on_progress)(Progress {
+                copied: self.report.copied,
+                done,
+                total: self.total,
+                bytes: self.bytes,
+                current: current.to_string(),
+                current_bytes,
+                current_size,
+            });
         }
     }
 
@@ -221,6 +235,7 @@ impl Job<'_> {
         }
         if !should_write(self.options.on_conflict, &meta, existing.as_ref()) {
             self.report.kept += 1;
+            self.tick(from, 0, 0, false);
             return Ok(());
         }
         self.copy(from, to, &meta).await
@@ -289,10 +304,22 @@ pub async fn run(
         on_progress,
         report: Report::default(),
         bytes: 0,
+        total: 0,
         last_tick: Instant::now(),
         links: Vec::new(),
         queue: Vec::new(),
     };
+
+    // Counted first, so that the progress reads "done of total". Links are left out, as the folder size does.
+    // Limitation: one more listing of every folder before the copy; it cannot be cancelled.
+    for (root, _) in &pairs {
+        job.total += match source.lstat(root).await {
+            Ok(Some(Meta { kind: Kind::Dir, .. })) => source.size(root).await.map_or(0, |(_, files)| files as u32),
+            Ok(Some(Meta { kind: Kind::File, .. })) => 1,
+            _ => 0,
+        };
+    }
+    job.tick("", 0, 0, true);
 
     'pairs: for (root, target) in pairs {
         job.queue.push((root.clone(), target));
@@ -307,6 +334,7 @@ pub async fn run(
         }
     }
 
+    job.tick("", 0, 0, true);
     job.report.cancelled = job.cancelled();
     if !job.report.cancelled {
         for pending in std::mem::take(&mut job.links) {
@@ -464,6 +492,21 @@ mod tests {
         assert_eq!(read(dir.join("dst/a.txt")), "source");
         // The source's time is carried over: a second run copies nothing.
         assert_eq!(local(&dir.join("src/a.txt"), &dir.join("dst/a.txt"), newer).await.kept, 1);
+    }
+
+    #[tokio::test]
+    async fn progress_counts_every_file_out_of_the_total() {
+        let dir = scratch("progress");
+        put(dir.join("src/a.txt"), "source");
+        put(dir.join("src/sub/b.txt"), "b");
+        put(dir.join("dst/a.txt"), "destination");
+        let seen = std::sync::Mutex::new(Vec::new());
+        let skip = Options { on_conflict: OnConflict::Skip, ..DEFAULTS };
+        let pairs = vec![(text(&dir.join("src")), text(&dir.join("dst")))];
+        run(&Fs::Local, &Fs::Local, pairs, skip, &AtomicBool::new(false), &|step: Progress| seen.lock().unwrap().push((step.done, step.total))).await;
+        let seen = seen.into_inner().unwrap();
+        // Kept files count as done, like copied ones.
+        assert_eq!((seen.first(), seen.last()), (Some(&(0, 2)), Some(&(2, 2))));
     }
 
     #[tokio::test]

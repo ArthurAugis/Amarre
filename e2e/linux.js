@@ -54,7 +54,9 @@
     const made = (await call("fs_list", { fs: { kind: "local" }, dir: folder })).find((entry) => entry.name === "amarre-smoke.txt");
     await check("local file: created, permissions changed", made?.mode === 0o640, JSON.stringify(made));
     // To the trash of the desktop, not erased.
-    await call("fs_delete", { fs: { kind: "local" }, path: `${folder}/amarre-smoke.txt` });
+    // A channel as @tauri-apps/api builds it, for the progress nobody reads here.
+    const onProgress = `__CHANNEL__:${window.__TAURI_INTERNALS__.transformCallback(() => {})}`;
+    await call("fs_delete", { fs: { kind: "local" }, path: `${folder}/amarre-smoke.txt`, onProgress });
     const left = (await call("fs_list", { fs: { kind: "local" }, dir: folder })).some((entry) => entry.name === "amarre-smoke.txt");
     await check("local file: deleted", !left);
     $(".tab-close").click();

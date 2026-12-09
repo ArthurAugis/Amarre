@@ -1,6 +1,6 @@
 [package]
 name = "amarre"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local-first SSH and SFTP client for Windows"
 license = "MIT"
 edition = "2024"

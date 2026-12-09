@@ -381,7 +381,8 @@ impl Fs {
 
     /// Deletion of a file or a whole folder: to the Recycle Bin on this computer, permanent on a server.
     /// A link is removed without its target being visited.
-    pub async fn remove(&self, path: &str) -> Result<(), String> {
+    /// `removed` is called for each file or link deleted on a server; the bin takes a folder at once.
+    pub async fn remove(&self, path: &str, removed: &(dyn Fn() + Send + Sync)) -> Result<(), String> {
         // The end-to-end tests set the variable: their files must not pile up in the user's bin.
         if matches!(self, Fs::Local) && std::env::var_os("AMARRE_NO_BIN").is_none() {
             return match self.lstat(path).await? {
@@ -393,28 +394,29 @@ impl Fs {
                 }
             };
         }
-        self.erase(path).await
+        self.erase(path, removed).await
     }
 
     /// Recursive and permanent deletion.
-    async fn erase(&self, path: &str) -> Result<(), String> {
+    async fn erase(&self, path: &str, removed: &(dyn Fn() + Send + Sync)) -> Result<(), String> {
         let Some(meta) = self.lstat(path).await? else {
             return Ok(());
         };
-        match (meta.kind, self) {
+        let outcome = match (meta.kind, self) {
             (Kind::Symlink, _) => self.remove_link(path).await,
             (Kind::File, Fs::Local) => tokio::fs::remove_file(path).await.map_err(text),
             (Kind::File, Fs::Remote(remote)) => remote.sftp.remove_file(path).await.map_err(text),
             (Kind::Dir, _) => {
                 for entry in self.list(path).await? {
-                    Box::pin(self.erase(&self.join(path, &entry.name))).await?;
+                    Box::pin(self.erase(&self.join(path, &entry.name), removed)).await?;
                 }
-                match self {
+                return match self {
                     Fs::Local => tokio::fs::remove_dir(path).await.map_err(text),
                     Fs::Remote(remote) => remote.sftp.remove_dir(path).await.map_err(text),
-                }
+                };
             }
-        }
+        };
+        outcome.map(|()| removed())
     }
 }
 
@@ -498,7 +500,13 @@ mod tests {
         // Measured before it goes: the two files of the tree, not what the link leads to.
         std::fs::write(dir.join("gone/top.txt"), "four").unwrap();
         assert_eq!(Fs::Local.size(&dir.join("gone").to_string_lossy()).await.unwrap(), (5, 2));
-        Fs::Local.erase(&dir.join("gone").to_string_lossy()).await.unwrap();
+        // Each file and the link are counted as they go, for the progress of the deletion.
+        let removed = std::sync::atomic::AtomicU32::new(0);
+        let count = || {
+            removed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        Fs::Local.erase(&dir.join("gone").to_string_lossy(), &count).await.unwrap();
+        assert_eq!(removed.into_inner(), 3);
         assert!(!dir.join("gone").exists());
         assert!(dir.join("kept/data.txt").exists());
 
@@ -507,9 +515,9 @@ mod tests {
         std::fs::write(dir.join("binned/file.txt"), "x").unwrap();
         link_dir(&dir.join("kept"), &dir.join("binned/link"));
         link_dir(&dir.join("kept"), &dir.join("alone"));
-        Fs::Local.remove(&dir.join("binned").to_string_lossy()).await.unwrap();
-        Fs::Local.remove(&dir.join("alone").to_string_lossy()).await.unwrap();
-        Fs::Local.remove(&dir.join("absent").to_string_lossy()).await.unwrap();
+        Fs::Local.remove(&dir.join("binned").to_string_lossy(), &|| {}).await.unwrap();
+        Fs::Local.remove(&dir.join("alone").to_string_lossy(), &|| {}).await.unwrap();
+        Fs::Local.remove(&dir.join("absent").to_string_lossy(), &|| {}).await.unwrap();
         assert!(!dir.join("binned").exists() && !dir.join("alone").exists());
         assert!(dir.join("kept/data.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();

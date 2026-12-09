@@ -552,8 +552,16 @@ async fn fs_size(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(u6
 }
 
 #[tauri::command]
-async fn fs_delete(fs: FsRef, path: String, files: State<'_, Files>) -> Result<(), String> {
-    files.get(&fs)?.remove(&path).await
+async fn fs_delete(fs: FsRef, path: String, on_progress: Channel<u32>, files: State<'_, Files>) -> Result<(), String> {
+    // Files and links deleted so far inside `path`.
+    let removed = AtomicU32::new(0);
+    files
+        .get(&fs)?
+        .remove(&path, &|| {
+            let count = removed.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = on_progress.send(count);
+        })
+        .await
 }
 
 #[tauri::command]
