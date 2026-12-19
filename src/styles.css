@@ -1986,6 +1986,24 @@ h2 + .setting-label {
   border-radius: 9px;
 }
 
+.mcp-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.mcp-command code {
+  flex: 1;
+  padding: 7px 10px;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--surface);
+  border-radius: 6px;
+}
+
 .switch-row {
   display: flex;
   align-items: center;

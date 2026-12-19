@@ -283,6 +283,7 @@ mod tests {
 
     fn host(id: &str, name: &str, address: &str, auth: HostAuth) -> Host {
         Host {
+            ai: false,
             id: id.into(),
             name: name.into(),
             address: address.into(),

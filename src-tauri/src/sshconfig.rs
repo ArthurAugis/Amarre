@@ -43,6 +43,7 @@ pub fn parse(text: &str, default_user: &str) -> Vec<Host> {
         let option = |key: &str| block.options.get(key).map(String::as_str).or_else(|| defaults.get(key).copied());
         for alias in block.patterns.iter().filter(|pattern| !pattern.contains(['*', '?', '!'])) {
             let host = Host {
+                ai: false,
                 id: format!("ssh-config-{alias}"),
                 name: alias.clone(),
                 address: option("hostname").unwrap_or(alias).to_string(),

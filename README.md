@@ -23,6 +23,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Recursive transfers between panes with progress, cancel, a report, and retry of failures
 - Conflict policy (overwrite, keep, overwrite if older) and symlink policy (recreate, copy contents, skip)
 - Transfers and deletions show how many files are done out of the total
+- Optional MCP server, off by default: an AI assistant such as Claude Code runs commands and transfers files on the hosts you allow
 - Drag and drop files and folders from the file manager onto a remote pane, and, on Windows, from a pane out to Explorer
 - Right-click menu: new file, new folder, rename, copy, cut and paste on the server itself, permissions, delete, folder size
 - Built-in editor for text files, local or remote: double-click, edit, Ctrl+S
@@ -150,6 +151,20 @@ The language then shows in Settings by itself; choosing it there applies at once
 
 After changing texts in the code, `npm run i18n` updates every locale file: new texts are added empty, those no longer used are removed. In TypeScript, a text of the interface goes through `t("Delete {0}?", name)` (see `src/i18n.ts`); the texts of `index.html` are picked up as written, and so are the messages of the Rust side, which the interface translates when it shows them.
 
+## AI assistants (MCP)
+
+Amarre can act as an [MCP](https://modelcontextprotocol.io) server, so that an AI assistant such as Claude Code runs commands and transfers files on your hosts. It is off by default, and takes two steps:
+
+1. Settings, AI assistants: switch on "Let AI assistants use the hosts you allow". Settings then shows the command that adds Amarre to Claude Code, for example `claude mcp add amarre -- "C:\Program Files\Amarre\amarre.exe" mcp`.
+2. In the form of each host the assistant may use, tick "AI assistants may use this host".
+
+The assistant then has five tools: `list_hosts`, `run_command` (exit status, standard output and standard error, 120 s by default), `list_directory`, `upload` and `download` (files and folders over SFTP; existing files are overwritten, folders merged).
+
+- The server is `amarre mcp`: the same program, without a window, talking JSON-RPC on its standard input and output. The app does not need to be open.
+- It connects with the saved login of the host. A host key that is not trusted yet is refused, as are servers that ask questions at login: connect once from Amarre first.
+- Switching off in Settings, or unticking a host, applies to the next call.
+- Claude Code asks before each tool call unless you allowed the tool for good: a command run this way can do anything the host's user can.
+
 ## Where data is stored
 
 On Windows. On Linux, `%APPDATA%\amarre` reads `$XDG_CONFIG_HOME/amarre` (`~/.config/amarre` by default) and `%USERPROFILE%` reads `~`.
@@ -160,6 +175,7 @@ On Windows. On Linux, `%APPDATA%\amarre` reads `$XDG_CONFIG_HOME/amarre` (`~/.co
 | Private keys | `%APPDATA%\amarre\keys\` |
 | Open tabs and groups of each window | `%APPDATA%\amarre\session.json` |
 | Place and size of the main window | `%APPDATA%\amarre\window.json` |
+| AI assistants switched on or off | `%APPDATA%\amarre\mcp.json` |
 | Passwords and passphrases | Windows Credential Manager; Secret Service on Linux |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
 | Themes, interface size, terminal settings, snippets and tunnels | WebView local storage |

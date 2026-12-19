@@ -8,6 +8,7 @@ mod fsys;
 mod history;
 mod hosts;
 mod keys;
+mod mcp;
 mod ssh;
 mod sshconfig;
 #[cfg(debug_assertions)]
@@ -307,6 +308,23 @@ fn move_take(window: tauri::Window, moves: State<'_, Moves>) -> Vec<String> {
 async fn ssh_history(host_id: String, trust_fingerprint: Option<String>, answers: Option<Vec<String>>) -> Result<Vec<String>, ConnectError> {
     let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers.unwrap_or_default())?;
     Ok(history::parse(&ssh::exec(target, known_hosts_file, history::COMMAND).await?))
+}
+
+/// Whether AI assistants may use Amarre (see mcp.rs), and the command that adds it to Claude Code.
+#[tauri::command]
+fn mcp_status() -> Result<serde_json::Value, String> {
+    let file = hosts::default_file()?;
+    // An AppImage runs from a folder mounted for the time it runs: its own path is the one that stays.
+    let exe = match std::env::var_os("APPIMAGE") {
+        Some(image) => std::path::PathBuf::from(image),
+        None => std::env::current_exe().map_err(|error| error.to_string())?,
+    };
+    Ok(serde_json::json!({ "enabled": mcp::enabled(&file), "command": format!("claude mcp add amarre -- \"{}\" mcp", exe.display()) }))
+}
+
+#[tauri::command]
+fn mcp_set(enabled: bool) -> Result<(), String> {
+    mcp::set_enabled(&hosts::default_file()?, enabled)
 }
 
 /// Running tunnels, by the identifier the interface gave them.
@@ -749,6 +767,11 @@ pub fn run() {
     let store = zbus_secret_service_keyring_store::Store::new().expect("Secret Service unavailable");
     keyring_core::set_default_store(store);
 
+    // Started by an AI assistant: no window, a JSON-RPC conversation on the standard input and output.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return mcp::serve();
+    }
+
     // What earlier drags to Explorer downloaded on the way.
     let _ = std::fs::remove_dir_all(drag_root());
 
@@ -771,6 +794,8 @@ pub fn run() {
             host_delete,
             ssh_connect,
             ssh_history,
+            mcp_status,
+            mcp_set,
             tunnel_start,
             tunnel_stop,
             tunnel_running,

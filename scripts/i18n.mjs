@@ -21,7 +21,8 @@ for (const file of readdirSync(new URL("src/", root)).filter((name) => name.ends
 // src/i18n.ts). They are found by their look: a text of several words, outside the tests and the test server.
 // Their values ({error}, {}) become {0}, {1}... in the order they are written.
 for (const file of readdirSync(new URL("src-tauri/src/", root)).filter((name) => name.endsWith(".rs"))) {
-  if (["testserver.rs", "e2e.rs", "main.rs", "history.rs"].includes(file)) continue;
+  // mcp.rs speaks to AI assistants, in English like the protocol.
+  if (["testserver.rs", "e2e.rs", "main.rs", "history.rs", "mcp.rs"].includes(file)) continue;
   const code = read(`src-tauri/src/${file}`).split("#[cfg(test)]\nmod tests")[0];
   for (const line of code.split("\n")) {
     if (line.trimStart().startsWith("//")) continue;

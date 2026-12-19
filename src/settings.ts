@@ -399,8 +399,56 @@ function render(): void {
     el("label", { className: "switch-row" }, reconnect, t("Reconnect automatically when the connection drops")),
     el("h2", { textContent: t("Keyboard shortcuts") }),
     el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
+    ...assistants(),
     ...updates(),
   );
+}
+
+// ---------------------------------------------------------- AI assistants
+
+/** Kept in a file beside hosts.json, where the MCP server started by the assistant reads it. */
+let mcp: { enabled: boolean; command: string } | null = null;
+invoke<{ enabled: boolean; command: string }>("mcp_status")
+  .then((status) => {
+    mcp = status;
+    render();
+  })
+  .catch(() => {});
+
+function assistants(): HTMLElement[] {
+  if (mcp === null) return [];
+  const status = mcp;
+  const toggle = el("input", { type: "checkbox", id: "mcp-enabled", className: "switch", checked: status.enabled });
+  toggle.addEventListener("change", async () => {
+    try {
+      await invoke("mcp_set", { enabled: toggle.checked });
+      status.enabled = toggle.checked;
+    } catch {
+      toggle.checked = status.enabled;
+    }
+    render();
+  });
+  return [
+    el("h2", { textContent: t("AI assistants") }),
+    el("label", { className: "switch-row" }, toggle, t("Let AI assistants use the hosts you allow (MCP)")),
+    el("p", {
+      className: "hint",
+      textContent: t(
+        "An assistant such as Claude Code can then run commands and transfer files on each host whose form allows it, with its saved login. Unknown host keys are refused: connect once from Amarre first.",
+      ),
+    }),
+    ...(status.enabled
+      ? [
+          el("p", { className: "hint", textContent: t("To add Amarre to Claude Code, run:") }),
+          el(
+            "div",
+            { className: "mcp-command" },
+            el("code", { textContent: status.command }),
+            el("button", { type: "button", textContent: t("Copy"), onclick: () => navigator.clipboard.writeText(status.command) }),
+          ),
+        ]
+      : []),
+  ];
 }
 
 // ---------------------------------------------------------------- updates

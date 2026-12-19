@@ -37,6 +37,8 @@ interface Host {
   jump?: string | null;
   /** Command typed in every terminal opened on the host. */
   startup?: string;
+  /** Whether AI assistants may use the host (see mcp.rs). */
+  ai?: boolean;
 }
 
 type ConnectError =
@@ -547,6 +549,7 @@ const field = {
   passphrase: byId<HTMLInputElement>("f-passphrase"),
   jump: byId<HTMLSelectElement>("f-jump"),
   startup: byId<HTMLInputElement>("f-startup"),
+  ai: byId<HTMLInputElement>("f-ai"),
 };
 let editing: Host | null = null;
 /** The host the form was filled from, when it creates a copy of it. */
@@ -563,6 +566,7 @@ function editHost(host: Host | null): void {
   editing = host;
   copied = null;
   field.startup.value = host?.startup ?? "";
+  field.ai.checked = host?.ai ?? false;
   byId("host-title").textContent = host ? t("Edit {0}", host.name) : t("New host");
   field.name.value = host?.name ?? "";
   field.address.value = host?.address ?? "";
@@ -628,6 +632,7 @@ hostForm.addEventListener("submit", async (event) => {
     auth: kind === "key" ? { kind, path: field.key.value || field.keyPath.value.trim() } : { kind },
     jump: field.jump.value || null,
     startup: field.startup.value.trim(),
+    ai: field.ai.checked,
   };
   try {
     await invoke("host_save", { host, secret, secretFrom: secret === null && !kindChanged ? (copied?.id ?? null) : null });

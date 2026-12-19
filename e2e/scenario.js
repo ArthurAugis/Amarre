@@ -106,6 +106,11 @@
     const stored = await call("hosts_list");
     await report(`ID ${stored[0].id}`);
     await check("no secret in the host data", !JSON.stringify(stored).includes("faux"), Object.keys(stored[0]).join(","));
+    editRow("Local test");
+    await check("AI access: off by default", $("#f-ai").checked === false && stored[0].ai === undefined);
+    $("#f-ai").checked = true;
+    await save();
+    await check("AI access saved with the host", (await call("hosts_list")).find((each) => each.name === "Local test")?.ai === true);
 
     // --- second host, deleted right away
     $("#new-host").click();
@@ -1137,6 +1142,15 @@
       texts(),
     );
     sizeButton("English").click();
+    // AI assistants: off by default; the switch writes the file the MCP server reads.
+    await until("AI section drawn", () => $("#mcp-enabled") !== null);
+    await check("AI assistants: off by default, no command shown", !$("#mcp-enabled").checked && !$(".mcp-command") && (await call("mcp_status")).enabled === false);
+    $("#mcp-enabled").click();
+    await until("AI assistants switched on", () => $(".mcp-command") !== null);
+    await check("AI assistants: switched on, command to add it shown", (await call("mcp_status")).enabled && / mcp$/.test($(".mcp-command code").textContent), $(".mcp-command code").textContent);
+    $("#mcp-enabled").click();
+    await until("AI assistants switched off", () => $(".mcp-command") === null);
+    await check("AI assistants: switched off again", (await call("mcp_status")).enabled === false);
     await check("language set back, interface in English again", JSON.parse(localStorage.getItem("amarre.settings")).language === "en" && texts() === "en|Language|New host|Search hosts, addresses, groups", texts());
     await sleep(500);
     await check("interface size: back to 100 %", Math.abs(devicePixelRatio / ratio - 1) < 0.02, String(devicePixelRatio / ratio));

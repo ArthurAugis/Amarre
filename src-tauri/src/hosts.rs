@@ -47,6 +47,9 @@ pub struct Host {
     /// Command typed in every terminal opened on the host, once connected; empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub startup: String,
+    /// Whether AI assistants may use the host through the MCP server (see mcp.rs), once switched on in Settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 impl Host {
@@ -209,6 +212,7 @@ mod tests {
 
     fn host(id: &str, name: &str) -> Host {
         Host {
+            ai: false,
             id: id.into(),
             name: name.into(),
             address: "exemple.fr".into(),

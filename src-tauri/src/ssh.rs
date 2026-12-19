@@ -327,13 +327,29 @@ pub async fn sftp(target: Target, known_hosts_file: PathBuf) -> Result<RemoteFs,
 
 /// Runs one command on its own connection and returns its standard output.
 pub async fn exec(target: Target, known_hosts_file: PathBuf, command: &str) -> Result<Vec<u8>, ConnectError> {
+    Ok(run(target, known_hosts_file, command).await?.stdout)
+}
+
+/// What a command left: both streams, and its exit status when the server gave one.
+pub struct Output {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub status: Option<u32>,
+}
+
+/// Runs one command on its own connection, without a terminal, until it ends.
+pub async fn run(target: Target, known_hosts_file: PathBuf, command: &str) -> Result<Output, ConnectError> {
     let connection = open(target, known_hosts_file).await?;
     let mut channel = connection.channel_open_session().await.map_err(ConnectError::other)?;
     channel.exec(true, command).await.map_err(ConnectError::other)?;
-    let mut output = Vec::new();
+    let mut output = Output { stdout: Vec::new(), stderr: Vec::new(), status: None };
     while let Some(message) = channel.wait().await {
-        if let ChannelMsg::Data { data } = message {
-            output.extend_from_slice(&data);
+        match message {
+            ChannelMsg::Data { data } => output.stdout.extend_from_slice(&data),
+            // Stream 1 is the standard error; there is no other.
+            ChannelMsg::ExtendedData { data, ext: 1 } => output.stderr.extend_from_slice(&data),
+            ChannelMsg::ExitStatus { exit_status } => output.status = Some(exit_status),
+            _ => {}
         }
     }
     Ok(output)
@@ -562,6 +578,16 @@ mod tests {
         let mut session = connect(port, file).await;
         assert!(agent_auth(&mut session, "test", &mut agent).await.unwrap().success());
         assert!(session.channel_open_session().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_command_returns_its_output_and_exit_status() {
+        let port = start_server().await;
+        let file = known_hosts_file("run");
+        let fingerprint = testserver::host_key().public_key().fingerprint(Default::default()).to_string();
+        let output = run(target(port, "secret", Some(fingerprint)), file, "history").await.unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("php artisan migrate"));
+        assert_eq!((output.stderr.len(), output.status), (0, Some(0)));
     }
 
     #[tokio::test]
