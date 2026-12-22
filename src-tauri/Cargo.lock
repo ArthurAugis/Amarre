@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "amarre"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "age",
  "android-native-keyring-store",

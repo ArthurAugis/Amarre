@@ -382,6 +382,8 @@ try {
 
   // ---- export and import, by the same picker
   const said = (dialog) => page(`$("#${dialog}-message").textContent`);
+  // The exports of the runs before would push the new one off the screen of the picker.
+  shell(`rm -f '${PHONE_DIR}'/saved/hosts*.amarre`);
   await back();
   await until("home page", `seen($("#sidebar"))`);
   await tap(`$("#export-hosts")`);
@@ -422,6 +424,19 @@ try {
   await until("config read", `$("#import-message").textContent.startsWith("Imported")`);
   check("an OpenSSH config is imported", await page(`$$(".host strong").some((n) => n.textContent === "from-config")`), await said("import"));
   await tap(`$("#import-dialog button[value=cancel]")`);
+  const keyFile = `key-${stamp}.txt`;
+  shell(`echo '-----BEGIN PRIVATE KEY----- test' > '${PHONE_DIR}/${keyFile}'`);
+  shell("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary");
+  await tap(`$("#nav-keys")`);
+  await tap(`$("#new-key")`);
+  await page(`void ($("#k-kind").value = "file", $("#k-kind").dispatchEvent(new Event("change")))`);
+  await tap(`$("#k-browse")`);
+  await pickRecent(keyFile);
+  await until("key chosen", `$("#k-path").value === ${JSON.stringify(keyFile)}`);
+  check("the key is named after its file", (await page(`$("#k-name").value`)) === keyFile, await page(`$("#k-name").value`));
+  await tap(`$("#key-dialog button[value=save]")`);
+  await until("key saved", `!$("#key-dialog").open || $("#key-message").textContent !== ""`);
+  check("a private key of the phone goes to the keychain", await page(`$("#keys").textContent.includes(${JSON.stringify(keyFile)})`), await page(`$("#key-message").textContent`));
 
   // ---- nothing open any more
   await page(`$$(".tab-close").forEach((n) => n.click())`);
