@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bollard of the logo (app-icon.svg), inside the middle 66 of 108 that no phone cuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.92"
+        android:scaleY="1.92"
+        android:translateX="23.28"
+        android:translateY="22.32">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6.75,9h18.5a2.75,2.75 0,0 1,0 5.5h-18.5a2.75,2.75 0,0 1,0 -5.5zM10.5,14.5h3.5v6h-3.5zM18,14.5h3.5v6h-3.5zM9.2,20.5h13.6a1.2,1.2 0,0 1,1.2 1.2v1.1a1.2,1.2 0,0 1,-1.2 1.2h-13.6a1.2,1.2 0,0 1,-1.2 -1.2v-1.1a1.2,1.2 0,0 1,1.2 -1.2z" />
+    </group>
+</vector>
