@@ -320,7 +320,7 @@ function renderHosts(): void {
       titled ? groupTitle(name, order) : el("h2", { textContent: t("Hosts") }),
       el("div", { className: "host-grid" }, ...groups.get(name)!.map(hostRow)),
     ]),
-    ...(homeMode === "sftp" ? [el("h2", { textContent: t("This computer") }), el("div", { className: "host-grid" }, localRow())] : []),
+    ...(homeMode === "sftp" && !PHONE ? [el("h2", { textContent: t("This computer") }), el("div", { className: "host-grid" }, localRow())] : []),
   );
 }
 
@@ -1119,7 +1119,7 @@ function showPicker(pane: Pane): void {
         ? card(t("Files of {0}", host.name), "folder", host.color, host.name, `sftp, ${host.user}`, () => startFiles(pane, host))
         : card(t("Terminal on {0}", host.name), "server", host.color, host.name, `ssh, ${host.user}`, () => startTerminal(pane, host)),
     );
-  if (files) cards.push(card(t("Local files"), "folder", "grey", t("Local files"), t("this computer"), () => startFiles(pane, null)));
+  if (files && !PHONE) cards.push(card(t("Local files"), "folder", "grey", t("Local files"), t("this computer"), () => startFiles(pane, null)));
   pane.body.replaceChildren(
     el(
       "div",
@@ -1987,12 +1987,12 @@ function openHost(host: Host): void {
 /** New two-pane tab: the local disk on the left, the host's files on the right. */
 function openFiles(host: Host): void {
   const tab = openTab(null, "sftp");
+  // The files of a phone are reached by the picker of Android (files.ts), not by a pane.
+  if (PHONE) return startFiles(panesOf(tab)[0], host);
   arrange(tab, "columns");
   const [left, right] = panesOf(tab);
   startFiles(left, null);
   startFiles(right, host);
-  // The one pane a phone shows: the server.
-  if (PHONE) focusPane(right);
 }
 
 function layout(kind: "columns" | "grid"): void {

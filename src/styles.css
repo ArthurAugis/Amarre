@@ -2276,6 +2276,16 @@ body {
   flex-basis: calc(100% - 100px);
 }
 
+/* The two choices on a line, the three actions on the next. */
+.phone .files-transfer .select-button {
+  flex-basis: 40%;
+}
+
+.phone .files-transfer > button:not(.select-button) {
+  flex: 1 1 auto;
+  padding-inline: 8px;
+}
+
 .phone .files-list tbody tr {
   height: 44px;
 }

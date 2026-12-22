@@ -55,6 +55,9 @@ pub struct RemoteFs {
 pub enum Fs {
     Local,
     Remote(Arc<RemoteFs>),
+    /// What the user picked in the file picker of Android: only read, written and listed by the transfers.
+    #[cfg(target_os = "android")]
+    Phone,
 }
 
 /// Largest file the built-in editor opens.
@@ -62,6 +65,12 @@ const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
 
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+/// Never asked by the interface: the files of the phone have no pane, they are only sent and received.
+#[cfg(target_os = "android")]
+fn not_on_phone<T>() -> Result<T, String> {
+    Err(String::from("not possible in the storage of the phone"))
 }
 
 fn absent(error: &SftpError) -> bool {
@@ -125,6 +134,8 @@ impl Fs {
         match self {
             Fs::Local => std::path::MAIN_SEPARATOR_STR,
             Fs::Remote(_) => "/",
+            #[cfg(target_os = "android")]
+            Fs::Phone => "/",
         }
     }
 
@@ -134,6 +145,8 @@ impl Fs {
 
     pub async fn home(&self) -> Result<String, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             Fs::Local => std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).ok_or_else(|| String::from("User folder not found")),
             Fs::Remote(remote) => remote.sftp.canonicalize(".").await.map_err(text),
         }
@@ -142,6 +155,8 @@ impl Fs {
     /// Without following links. `None` when the path does not exist.
     pub async fn lstat(&self, path: &str) -> Result<Option<Meta>, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => crate::phone::stat(path).await,
             Fs::Local => local_stat(tokio::fs::symlink_metadata(path).await),
             Fs::Remote(remote) => match remote.sftp.symlink_metadata(path).await {
                 Ok(attrs) => Ok(Some(remote_meta(&attrs))),
@@ -154,6 +169,8 @@ impl Fs {
     /// Following links. `None` when the path, or the link target, does not exist.
     pub async fn stat(&self, path: &str) -> Result<Option<Meta>, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => crate::phone::stat(path).await,
             Fs::Local => local_stat(tokio::fs::metadata(path).await),
             Fs::Remote(remote) => match remote.sftp.metadata(path).await {
                 Ok(attrs) => Ok(Some(remote_meta(&attrs))),
@@ -166,6 +183,8 @@ impl Fs {
     /// Links are listed as links, not as their target. Locally, an empty path lists the drives (the root, off Windows).
     pub async fn list(&self, dir: &str) -> Result<Vec<Entry>, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => crate::phone::list(dir).await,
             Fs::Local if dir.is_empty() => {
                 #[cfg(windows)]
                 let roots = ('A'..='Z').map(|letter| format!("{letter}:\\")).filter(|drive| Path::new(drive).exists());
@@ -197,6 +216,8 @@ impl Fs {
 
     pub async fn read_link(&self, path: &str) -> Result<String, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             Fs::Local => {
                 let target = tokio::fs::read_link(path).await.map_err(text)?;
                 let target = target.to_string_lossy();
@@ -210,6 +231,8 @@ impl Fs {
     /// No attribute is sent to the server: the remote umask decides the permissions.
     pub async fn make_dir(&self, path: &str) -> Result<(), String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => crate::phone::make_dir(path).await,
             Fs::Local => tokio::fs::create_dir(path).await.map_err(text),
             Fs::Remote(remote) => remote.sftp.create_dir(path).await.map_err(text),
         }
@@ -218,6 +241,8 @@ impl Fs {
     /// Creates `link` pointing to `target` (path relative to the link's folder). Returns the kind of link created.
     pub async fn make_link(&self, target: &str, link: &str, target_is_dir: bool) -> Result<&'static str, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             #[cfg(windows)]
             Fs::Local => {
                 use std::os::windows::fs::{symlink_dir, symlink_file};
@@ -253,6 +278,8 @@ impl Fs {
     /// Removes a link without touching its target.
     pub async fn remove_link(&self, path: &str) -> Result<(), String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             // A folder link or a junction is removed like an empty folder.
             Fs::Local => match tokio::fs::remove_dir(path).await {
                 Ok(()) => Ok(()),
@@ -264,6 +291,8 @@ impl Fs {
 
     pub async fn reader(&self, path: &str) -> Result<Reader, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => Ok(Box::new(crate::phone::open(path, false).await?)),
             Fs::Local => Ok(Box::new(tokio::fs::File::open(path).await.map_err(text)?)),
             Fs::Remote(remote) => Ok(Box::new(remote.sftp.open(path).await.map_err(text)?)),
         }
@@ -273,6 +302,8 @@ impl Fs {
     /// it is reopened as it is, with no attribute sent.
     pub async fn writer(&self, path: &str) -> Result<Writer, String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => Ok(Box::new(crate::phone::open(path, true).await?)),
             Fs::Local => Ok(Box::new(tokio::fs::File::create(path).await.map_err(text)?)),
             Fs::Remote(remote) => {
                 let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
@@ -323,6 +354,8 @@ impl Fs {
     /// Carries over the source's modification time; only times are sent, never permissions.
     pub async fn set_modified(&self, path: &str, seconds: u64) -> Result<(), String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             Fs::Local => {
                 let file = std::fs::File::options().write(true).open(path).map_err(text)?;
                 file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds)).map_err(text)
@@ -340,6 +373,8 @@ impl Fs {
             return Err(String::from("This name is already taken"));
         }
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             Fs::Local => tokio::fs::rename(from, to).await.map_err(text),
             Fs::Remote(remote) => remote.sftp.rename(from, to).await.map_err(text),
         }
@@ -348,6 +383,8 @@ impl Fs {
     /// On a server, and on this computer when its disk has POSIX permissions.
     pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), String> {
         match self {
+            #[cfg(target_os = "android")]
+            Fs::Phone => not_on_phone(),
             #[cfg(unix)]
             Fs::Local => {
                 let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode & 0o7777);
@@ -406,6 +443,8 @@ impl Fs {
             (Kind::Symlink, _) => self.remove_link(path).await,
             (Kind::File, Fs::Local) => tokio::fs::remove_file(path).await.map_err(text),
             (Kind::File, Fs::Remote(remote)) => remote.sftp.remove_file(path).await.map_err(text),
+            #[cfg(target_os = "android")]
+            (_, Fs::Phone) => not_on_phone(),
             (Kind::Dir, _) => {
                 for entry in self.list(path).await? {
                     Box::pin(self.erase(&self.join(path, &entry.name), removed)).await?;
@@ -413,6 +452,8 @@ impl Fs {
                 return match self {
                     Fs::Local => tokio::fs::remove_dir(path).await.map_err(text),
                     Fs::Remote(remote) => remote.sftp.remove_dir(path).await.map_err(text),
+                    #[cfg(target_os = "android")]
+                    Fs::Phone => not_on_phone(),
                 };
             }
         };

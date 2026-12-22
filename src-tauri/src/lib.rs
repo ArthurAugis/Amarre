@@ -10,6 +10,8 @@ mod history;
 mod hosts;
 mod keys;
 mod mcp;
+#[cfg(target_os = "android")]
+mod phone;
 mod ssh;
 mod sshconfig;
 #[cfg(debug_assertions)]
@@ -425,18 +427,24 @@ struct Files {
     cancels: Mutex<HashMap<u32, Arc<AtomicBool>>>,
 }
 
-/// Names, from the interface, the local disk or an open SFTP session.
+/// Names, from the interface, the local disk, an open SFTP session or what was picked on the phone.
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum FsRef {
     Local,
-    Remote { id: u32 },
+    Remote {
+        id: u32,
+    },
+    #[cfg(target_os = "android")]
+    Phone,
 }
 
 impl Files {
     fn get(&self, fs: &FsRef) -> Result<Fs, String> {
         match fs {
             FsRef::Local => Ok(Fs::Local),
+            #[cfg(target_os = "android")]
+            FsRef::Phone => Ok(Fs::Phone),
             FsRef::Remote { id } => self.remotes.lock().unwrap().get(id).cloned().ok_or_else(|| String::from("SFTP session closed")),
         }
     }
@@ -571,6 +579,13 @@ async fn drag_out(paths: Vec<String>, app: tauri::AppHandle) -> Result<bool, Str
         let _ = (paths, app);
         Err(String::from("Dragging files out of the window is only available on Windows: use Transfer"))
     }
+}
+
+/// Lets the user pick files, or a folder, in the picker of Android. Empty when they give up.
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn phone_pick(folder: bool) -> Result<Vec<phone::Picked>, String> {
+    phone::pick(folder).await
 }
 
 /// `(bytes, files)` under a folder.
@@ -830,6 +845,8 @@ pub fn run() {
             fs_write_text,
             drag_folder,
             drag_out,
+            #[cfg(target_os = "android")]
+            phone_pick,
             fs_chmod,
             transfer_start,
             transfer_cancel,
@@ -849,6 +866,8 @@ pub fn run() {
                 bounds::remember(window);
             }
         });
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(phone::init());
     let builder = builder.setup(|app| {
         #[cfg(desktop)]
         bounds::restore(app);

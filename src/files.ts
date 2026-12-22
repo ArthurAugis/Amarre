@@ -9,7 +9,8 @@ import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem 
 import { t, tr } from "./i18n";
 import { keepAlive, PHONE } from "./touch";
 
-type FsRef = { kind: "local" } | { kind: "remote"; id: number };
+/** `phone`: what the user picked in the file picker of Android, only a source or a destination of transfers. */
+type FsRef = { kind: "local" } | { kind: "phone" } | { kind: "remote"; id: number };
 
 interface Entry {
   name: string;
@@ -124,6 +125,16 @@ const COLUMNS: [string, SortKey][] = [
 const WINDOWS = navigator.userAgent.includes("Windows");
 const LOCAL_SEPARATOR = WINDOWS ? "\\" : "/";
 
+/** `name`, or "name copy", "name copy 2"... when it is in `taken`; the name given joins `taken`. */
+function freeName(name: string, taken: Set<string>): string {
+  const dot = name.lastIndexOf(".");
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  let free = name;
+  for (let rank = 1; taken.has(free); rank++) free = `${stem} copy${rank > 1 ? ` ${rank}` : ""}${extension}`;
+  taken.add(free);
+  return free;
+}
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView {
@@ -205,6 +216,8 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     self.onclick = () => run(self);
     return self;
   };
+  // A phone shows one pane: its files come and go by the picker of Android instead of a second pane.
+  const phoneButtons = PHONE && !local ? [button(t("Send files"), () => sendPicked(false)), button(t("Send a folder"), () => sendPicked(true)), button(t("Save to the phone"), savePicked)] : [];
   const removeButton = button(t("Delete"), () => remove());
   const remoteOnly = [button(t("Permissions"), chmod)];
   for (const node of remoteOnly) node.hidden = !posix;
@@ -226,7 +239,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     ),
     message,
     list,
-    el("div", { className: "files-transfer" }, target, onConflict, symlinks, sendButton, cancelButton, progress),
+    el("div", { className: "files-transfer" }, ...(phoneButtons.length > 0 ? [] : [target]), onConflict, symlinks, ...(phoneButtons.length > 0 ? phoneButtons : [sendButton]), cancelButton, progress),
     report,
   );
   body.replaceChildren(root);
@@ -264,6 +277,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (choices.length === 0) target.append(el("option", { textContent: t("No other file pane") }));
     target.selectedIndex = Math.min(Math.max(kept, 0), Math.max(choices.length - 1, 0));
     sendButton.disabled = choices.length === 0 || job !== null;
+    for (const each of phoneButtons) each.disabled = job !== null;
   }
 
   function renderRows(): void {
@@ -477,12 +491,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const pairs = clip.paths.map((from): [string, string] => {
       let name = base(from);
       // Pasted where it already is: a copy beside the original, never over it.
-      if (here && view.join(name) === from) {
-        const dot = name.lastIndexOf(".");
-        const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-        for (let rank = 1; taken.has(name); rank++) name = `${stem} copy${rank > 1 ? ` ${rank}` : ""}${extension}`;
-        taken.add(name);
-      }
+      if (here && view.join(name) === from) name = freeName(name, taken);
       return [from, view.join(name)];
     });
     if (here && pairs.some(([from, to]) => to.startsWith(from + separator))) return void (message.textContent = t("A folder cannot be copied into itself"));
@@ -644,6 +653,36 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     await removeNow();
   }
 
+  /** Files, or a folder, picked on the phone: copied to the folder shown. */
+  async function sendPicked(folder: boolean): Promise<void> {
+    try {
+      const picked = await invoke<{ path: string; name: string }[]>("phone_pick", { folder });
+      // Two files picked in different folders may have the same name: one must not replace the other.
+      const taken = new Set<string>();
+      if (picked.length > 0) await send(view, picked.map(({ path, name }) => [path, view.join(freeName(name, taken))]), { kind: "phone" });
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  }
+
+  /** The selection, copied to a folder picked on the phone. */
+  async function savePicked(): Promise<void> {
+    if (selected.size === 0) return void (message.textContent = t("Select what to transfer"));
+    const names = [...selected];
+    const from = view.path;
+    try {
+      const [folder] = await invoke<{ path: string; name: string }[]>("phone_pick", { folder: true });
+      if (!folder || view.path !== from) return;
+      const there: View = { ...view, root: el("div"), label: folder.name, fs: { kind: "phone" }, path: folder.path, join: (name) => `${folder.path}/${name}` };
+      await send(
+        there,
+        names.map((name) => [view.join(name), there.join(name)]),
+      );
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  }
+
   function showReport(result: Report, to: View, source: FsRef): void {
     const failures = result.failed.length;
     const parts = [
@@ -661,7 +700,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       el(
         "ul",
         {},
-        ...result.failed.map((failure) => line("failed", failure.source, tr(failure.error))),
+        ...result.failed.map((failure) => line("failed", failure.source.replace(/^content:.*\//, ""), tr(failure.error))),
         ...result.ignored.map((note) => line("ignored", note.path, tr(note.detail))),
         ...result.links.map((note) => line("linked", note.path, tr(note.detail))),
       ),

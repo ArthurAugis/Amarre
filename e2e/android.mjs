@@ -4,7 +4,7 @@
 //   cargo run --manifest-path src-tauri/Cargo.toml --example echo_server      (in another terminal)
 //   node e2e/android.mjs [folder for the screenshots]
 //
-// It erases the data of the debug app on that device first. Debug builds only: it drives the web view by its developer tools.
+// It erases the data of the debug app on that device first, and leaves a folder "amarre-e2e" in its Downloads. Debug builds only: it drives the web view by its developer tools.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
@@ -107,6 +107,47 @@ const keyboardShown = () => /mInputShown=true/.test(shell("dumpsys", "input_meth
 const service = () => shell("dumpsys", "activity", "services", APP).includes("isForeground=true");
 /** Text of the notification of the app, if any. */
 const notified = () => shell("dumpsys", "notification", "--noredact").match(/pkg=local\.amarre[\s\S]*?android\.text=\w+ \((.*?)\)/)?.[1] ?? "";
+
+// ---- screens of Android itself: the file picker
+
+/** Taps what Android shows with this text, or this description. */
+async function tapNative(pattern) {
+  for (let tries = 0; tries < 15; tries++) {
+    let nodes = "";
+    try {
+      nodes = shell("uiautomator dump /sdcard/amarre-ui.xml >/dev/null && cat /sdcard/amarre-ui.xml");
+    } catch {
+      // The screen was still moving.
+    }
+    for (const [node] of nodes.matchAll(/<node [^>]*>/g)) {
+      const said = [node.match(/ text="([^"]*)"/)?.[1], node.match(/ content-desc="([^"]*)"/)?.[1]];
+      const box = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number);
+      if (!box || !said.some((text) => text && pattern.test(text))) continue;
+      shell("input", "tap", String((box[0] + box[2]) >> 1), String((box[1] + box[3]) >> 1));
+      await sleep(900);
+      return;
+    }
+    await sleep(400);
+  }
+  shot("picker");
+  throw new Error(`the picker does not show ${pattern}`);
+}
+const PHONE_DIR = "/sdcard/Download/amarre-e2e";
+const onPhone = (file) => {
+  try {
+    return shell(`cat '${PHONE_DIR}/${file}'`);
+  } catch {
+    return null;
+  }
+};
+/** The folder picker reopens where it was left: from the storage of the phone, named after its model, down to a folder of the test. */
+async function pickFolder(name) {
+  await tapNative(new RegExp(`^${shell("getprop", "ro.product.model")}$`));
+  for (const folder of ["Download", "amarre-e2e", name]) await tapNative(new RegExp(`^${folder}$`));
+  await tapNative(/^use this folder$/i);
+  await tapNative(/^allow$/i);
+}
+
 const start = async () => {
   shell("am", "start", "-W", "-n", `${APP}/.MainActivity`);
   await attach();
@@ -117,6 +158,8 @@ try {
   adb("reverse", "tcp:2222", "tcp:2222");
   shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1");
   shell("pm", "clear", APP);
+  // Android ends what was running a little later: started at once, the new app would go with it.
+  await sleep(1500);
   // The question of Android would cover the page.
   shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
   await start();
@@ -260,7 +303,7 @@ try {
   await tap(`$("#sftp-tab")`);
   await tap(`$$(".host .host-open")[0]`);
   await until("server files", `shown()[0]?.dataset.state === "connected" && row("..")`);
-  check("one pane at a time, the server first", await page(`shown().length === 1 && shown()[0].querySelector(".files-path").value.startsWith("/home/test")`));
+  check("the server alone", await page(`shown().length === 1 && shown()[0].querySelector(".files-path").value.startsWith("/home/test")`));
   if (!(await page(`Boolean(row("public"))`))) await tap(`row("site")`);
   await until("folder of the site", `Boolean(row("public"))`);
   shot("6-files");
@@ -277,9 +320,48 @@ try {
   await back();
   await tap(`row(".env")`);
   check("then a tap picks one more", await page(`$$('tr[aria-selected="true"]').filter(seen).length === 2`));
-  await tap(`shown()[0].querySelector(".leaf-swap")`);
-  check("the button shows the other pane", await page(`shown().length === 1 && !row("public")`));
-  shot("8-local");
+
+  // ---- files of the phone, by the picker of Android
+  const stamp = String(Date.now());
+  shell(`mkdir -p '${PHONE_DIR}/folder/sub' '${PHONE_DIR}/saved' && echo one-${stamp} > '${PHONE_DIR}/one file.txt' && echo deep-${stamp} > '${PHONE_DIR}/folder/sub/deep.txt'`);
+  // The picker only shows what Android has indexed.
+  shell("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary");
+  const done = async (label) => {
+    await until(label, `seen(shown()[0].querySelector(".files-report")) && !named(".files-transfer button", "Cancel")`);
+    await sleep(500);
+    const text = await page(`shown()[0].querySelector(".files-report").textContent`);
+    await page(`void named(".files-report button", "Close report").click()`);
+    return text;
+  };
+  const unpick = () => page(`void $$('tr[aria-selected="true"]').filter(seen).forEach((n) => n.click())`);
+  await unpick();
+  shot("8-files-buttons");
+  await tap(`named(".files-transfer button", "Send files")`);
+  // Shown whether the picker opens on the recent files or where it was left.
+  await tapNative(/^one file\.txt$/);
+  let told = await done("file sent");
+  check("a file of the phone is sent", told.includes("1 file copied") && (await page(`Boolean(row("one file.txt"))`)), told);
+  await tap(`named(".files-transfer button", "Send a folder")`);
+  await pickFolder("folder");
+  told = await done("folder sent");
+  check("a folder of the phone is sent", told.includes("1 file copied") && (await page(`Boolean(row("folder"))`)), told);
+
+  // Back to the phone, in another folder: what comes back must be what left.
+  await unpick();
+  await tap(`row("one file.txt")`);
+  // Once something is picked, a tap picks a folder too.
+  await tap(`row("folder")`);
+  await tap(`named(".files-transfer button", "Save to the phone")`);
+  await pickFolder("saved");
+  told = await done("saved");
+  const back1 = [onPhone("saved/one file.txt"), onPhone("saved/folder/sub/deep.txt")];
+  check("both are saved to the phone, content intact", back1[0] === `one-${stamp}` && back1[1] === `deep-${stamp}`, [told, ...back1]);
+  shot("9-saved");
+  await tap(`named(".files-transfer button", "Send files")`);
+  await sleep(1500);
+  await back();
+  await sleep(800);
+  check("nothing happens when the picker is left", await page(`!seen(shown()[0].querySelector(".files-report")) && !named(".files-transfer button", "Send files").disabled`));
   check("two sessions counted", notified() === "Sessions: 2", notified());
 
   // ---- nothing open any more
