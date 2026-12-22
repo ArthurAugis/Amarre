@@ -2268,7 +2268,8 @@ body {
   padding-right: 142px;
 }
 
-.phone :is(.select-list button, .flyout button, .files-bar button, .files-path, .files-transfer button, .files-transfer .select-button, dialog button) {
+/* One height for the fields and the buttons, which often stand side by side: the size of a finger. */
+.phone :is(input:not([type="checkbox"], [type="radio"], [type="range"]), .select-button, .select-list button, .flyout button, .files-bar button, .files-transfer button, .files-report button, dialog button, #home-actions button, #home-main form button, #settings button:not(.icon)) {
   min-height: 40px;
 }
 

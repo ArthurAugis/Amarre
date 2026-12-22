@@ -60,6 +60,27 @@ pub enum Fs {
     Phone,
 }
 
+/// A whole file chosen in a file dialog. On Android, what the picker gives is no path of the disk.
+/// Not on the main thread there (see `phone::open_blocking`).
+pub fn read_chosen(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "android")]
+    if let Some(picked) = path.to_str().filter(|path| path.starts_with("content://")) {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut crate::phone::open_blocking(picked, false)?, &mut bytes).map_err(text)?;
+        return Ok(bytes);
+    }
+    std::fs::read(path).map_err(text)
+}
+
+/// Writes a whole file where a file dialog said to; the counterpart of `read_chosen`.
+pub fn write_chosen(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if let Some(picked) = path.to_str().filter(|path| path.starts_with("content://")) {
+        return std::io::Write::write_all(&mut crate::phone::open_blocking(picked, true)?, bytes).map_err(text);
+    }
+    std::fs::write(path, bytes).map_err(text)
+}
+
 /// Largest file the built-in editor opens.
 const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
 

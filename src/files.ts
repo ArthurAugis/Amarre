@@ -68,6 +68,9 @@ export interface FilesView {
   path(): string;
 }
 
+/** The picker of Android: a `folder`, one `file`, any number of `files`, or a `new` file called `name`. Empty when the user gives up. */
+export const phonePick = (what: "folder" | "file" | "files" | "new", name = "") => invoke<{ path: string; name: string }[]>("phone_pick", { what, name });
+
 /** What a pane exposes to the others to serve as a destination. */
 interface View {
   root: HTMLElement;
@@ -656,7 +659,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   /** Files, or a folder, picked on the phone: copied to the folder shown. */
   async function sendPicked(folder: boolean): Promise<void> {
     try {
-      const picked = await invoke<{ path: string; name: string }[]>("phone_pick", { folder });
+      const picked = await phonePick(folder ? "folder" : "files");
       // Two files picked in different folders may have the same name: one must not replace the other.
       const taken = new Set<string>();
       if (picked.length > 0) await send(view, picked.map(({ path, name }) => [path, view.join(freeName(name, taken))]), { kind: "phone" });
@@ -671,7 +674,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const names = [...selected];
     const from = view.path;
     try {
-      const [folder] = await invoke<{ path: string; name: string }[]>("phone_pick", { folder: true });
+      const [folder] = await phonePick("folder");
       if (!folder || view.path !== from) return;
       const there: View = { ...view, root: el("div"), label: folder.name, fs: { kind: "phone" }, path: folder.path, join: (name) => `${folder.path}/${name}` };
       await send(

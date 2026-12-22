@@ -8,7 +8,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { invoke } from "./backend";
 import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBrowser, icon, iconButton, type MenuItem } from "./dom";
-import { type FilesView, mountFiles } from "./files";
+import { type FilesView, mountFiles, phonePick } from "./files";
 import { t, tr } from "./i18n";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
 import { keepAlive, mountBackButton, mountKeyBar, PHONE, touchTerminal, withModifiers } from "./touch";
@@ -327,6 +327,26 @@ function renderHosts(): void {
 // --------------------------------------------------------------- keychain
 
 const keyList = byId("keys");
+/**
+ * Fills a file field from the dialog of the system; null when the user gives up. The files of a phone have no path to read
+ * or type: the field shows the name, `chosenPath` gives what the Rust side opens.
+ */
+async function browse(input: HTMLInputElement, dialog: () => Promise<string | null>, what: "file" | "new" = "file", name = ""): Promise<string | null> {
+  if (!PHONE) {
+    const path = await dialog();
+    if (path) input.value = path;
+    return path;
+  }
+  const [picked] = await phonePick(what, name);
+  if (!picked) return null;
+  input.value = picked.name;
+  input.dataset.path = picked.path;
+  // It may have been asking for this file.
+  input.form!.querySelector("[role=alert]")!.textContent = "";
+  return picked.path;
+}
+const chosenPath = (input: HTMLInputElement) => (PHONE && input.value !== "" ? input.dataset.path! : input.value.trim());
+
 const keyDialog = byId<HTMLDialogElement>("key-dialog");
 const keyMessage = byId("key-message");
 const keyKind = byId<HTMLSelectElement>("k-kind");
@@ -462,9 +482,8 @@ keyKind.addEventListener("change", syncKeyFields);
 byId("new-key").addEventListener("click", newKey);
 
 byId("k-browse").addEventListener("click", async () => {
-  const picked = await open({ multiple: false, title: t("Private key file") });
-  if (typeof picked !== "string") return;
-  byId<HTMLInputElement>("k-path").value = picked;
+  const picked = await browse(byId("k-path"), () => open({ multiple: false, title: t("Private key file") }));
+  if (picked === null) return;
   const name = byId<HTMLInputElement>("k-name");
   if (name.value === "") name.value = picked.split(/[\\/]/).pop()!;
 });
@@ -477,8 +496,9 @@ byId("key-form").addEventListener("submit", async (event) => {
     const passphrase = byId<HTMLInputElement>("k-pass").value;
     if (keyKind.value === "generate" && passphrase !== byId<HTMLInputElement>("k-pass2").value) throw t("The two passphrases differ");
     if (keyKind.value === "generate") await invoke("key_generate", { name, passphrase });
+    else if (PHONE && keyKind.value === "file" && !chosenPath(byId("k-path"))) return void (keyMessage.textContent = t("Choose a file"));
     else if (keyKind.value === "paste") await invoke("key_add", { name, text: byId<HTMLTextAreaElement>("k-text").value });
-    else await invoke("key_add", { name, path: byId<HTMLInputElement>("k-path").value.trim() });
+    else await invoke("key_add", { name, path: chosenPath(byId("k-path")) });
     keyDialog.close();
     await refreshKeys();
   } catch (error) {
@@ -713,12 +733,9 @@ exportKind.addEventListener("change", syncExportFields);
 
 byId("x-browse").addEventListener("click", async () => {
   const full = exportKind.value === "full";
-  const picked = await save({
-    title: t("Export file"),
-    defaultPath: full ? "hosts.amarre" : "hosts.json",
-    filters: [{ name: t("Amarre export"), extensions: [full ? "amarre" : "json"] }],
-  });
-  if (picked) exportPath.value = picked;
+  const defaultPath = full ? "hosts.amarre" : "hosts.json";
+  const filters = [{ name: t("Amarre export"), extensions: [full ? "amarre" : "json"] }];
+  await browse(exportPath, () => save({ title: t("Export file"), defaultPath, filters }), "new", defaultPath);
 });
 
 byId("export-form").addEventListener("submit", async (event) => {
@@ -727,10 +744,11 @@ byId("export-form").addEventListener("submit", async (event) => {
   const full = exportKind.value === "full";
   const passphrase = byId<HTMLInputElement>("x-passphrase").value;
   if (full && passphrase !== byId<HTMLInputElement>("x-confirm").value) return say(exportMessage, t("The two passphrases differ"));
+  if (PHONE && !chosenPath(exportPath)) return say(exportMessage, t("Choose a file"));
   say(exportMessage, t("Exporting"), true);
   try {
     const result = await invoke<{ hosts: number; secrets: number; keys: number; themes: number; snippets: number; tunnels: number; missing: string[] }>("bundle_export", {
-      path: exportPath.value.trim(),
+      path: chosenPath(exportPath),
       passphrase: full ? passphrase : null,
       extras: { themes: customThemes(), snippets: snippets(), tunnels: savedTunnels() },
     });
@@ -756,7 +774,7 @@ const importKind = byId<HTMLSelectElement>("i-kind");
 function syncImportFields(): void {
   for (const node of importDialog.querySelectorAll<HTMLElement>("[data-kind]")) node.hidden = node.dataset.kind !== importKind.value;
   importPath.required = importKind.value === "amarre";
-  importPath.placeholder = importKind.value === "amarre" ? "" : "~/.ssh/config";
+  if (!PHONE) importPath.placeholder = importKind.value === "amarre" ? "" : "~/.ssh/config";
 }
 importKind.addEventListener("change", syncImportFields);
 
@@ -768,20 +786,32 @@ byId("import-hosts").addEventListener("click", () => {
 });
 
 byId("i-browse").addEventListener("click", async () => {
-  const picked = await open({ multiple: false, title: t("File to import"), filters: importKind.value === "amarre" ? AMARRE_FILES : [] });
-  if (typeof picked === "string") importPath.value = picked;
+  await browse(importPath, () => open({ multiple: false, title: t("File to import"), filters: importKind.value === "amarre" ? AMARRE_FILES : [] }));
 });
+
+if (PHONE) {
+  for (const [input, button] of [["k-path", "k-browse"], ["x-path", "x-browse"], ["i-path", "i-browse"]]) {
+    const field = byId<HTMLInputElement>(input);
+    field.readOnly = true;
+    field.placeholder = t("Choose a file");
+    field.addEventListener("click", () => byId(button).click());
+  }
+  // A host needs its key at each connection, and Android lends a picked file once: such a key goes through the keychain.
+  byId("browse").hidden = true;
+  byId<HTMLInputElement>("f-key-path").placeholder = "";
+}
 
 byId("import-form").addEventListener("submit", async (event) => {
   if ((event.submitter as HTMLButtonElement | null)?.value !== "run") return;
   event.preventDefault();
+  if (PHONE && !chosenPath(importPath)) return say(importMessage, t("Choose a file"));
   say(importMessage, t("Importing"), true);
   if (importKind.value === "config") {
     try {
-      const result = await invoke<{ added: number; skipped: number; passwords: number }>("ssh_config_import", { path: importPath.value.trim() || null });
+      const result = await invoke<{ added: number; skipped: number; passwords: number }>("ssh_config_import", { path: chosenPath(importPath) || null });
       const todo = result.passwords > 0 ? t(" {0} a password: edit to set it.", plural(result.passwords, t("host needs"), t("hosts need"))) : "";
-      say(importMessage, t("Imported: {0}, {1} already known.{2}", plural(result.added, t("host added"), t("hosts added")), result.skipped, todo), true);
       await refreshHosts();
+      say(importMessage, t("Imported: {0}, {1} already known.{2}", plural(result.added, t("host added"), t("hosts added")), result.skipped, todo), true);
     } catch (error) {
       say(importMessage, String(error));
     }
@@ -789,7 +819,7 @@ byId("import-form").addEventListener("submit", async (event) => {
   }
   try {
     const result = await invoke<{ added: number; updated: number; secrets: number; keys: number; themes: Parameters<typeof importThemes>[0]; snippets: Snippet[]; tunnels: Tunnel[] }>("bundle_import", {
-      path: importPath.value.trim(),
+      path: chosenPath(importPath),
       passphrase: importPassphrase.value || null,
     });
     const parts = [
@@ -803,9 +833,9 @@ byId("import-form").addEventListener("submit", async (event) => {
     for (const snippet of result.snippets) saveSnippet(snippet.name, snippet.command);
     if (result.snippets.length > 0) parts.push(plural(result.snippets.length, t("snippet"), t("snippets")));
     if (importTunnels(result.tunnels) > 0) parts.push(plural(result.tunnels.length, t("tunnel"), t("tunnels")));
-    say(importMessage, t("Imported: {0}.", parts.join(", ")), true);
     await refreshKeys();
     await refreshHosts();
+    say(importMessage, t("Imported: {0}.", parts.join(", ")), true);
   } catch (caught) {
     const error = caught as { kind: string; message?: string };
     const text =

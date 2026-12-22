@@ -34,13 +34,19 @@ pub struct Picked {
     name: String,
 }
 
-/// Opens the picker: one folder, or any number of files. Empty when the user gives up.
-pub async fn pick(folder: bool) -> Result<Vec<Picked>, String> {
+/// Opens the picker for a `folder`, one `file`, any number of `files`, or the place of a `new` file called `name`.
+/// Empty when the user gives up.
+pub async fn pick(what: &str, name: &str) -> Result<Vec<Picked>, String> {
     #[derive(Deserialize)]
     struct Answer {
         items: Vec<Picked>,
     }
-    call::<Answer>(if folder { "pickFolder" } else { "pickFiles" }, json!({})).await.map(|answer| answer.items)
+    let (command, args) = match what {
+        "folder" => ("pickFolder", json!({})),
+        "new" => ("newFile", json!({ "name": name })),
+        _ => ("pickFiles", json!({ "multiple": what == "files" })),
+    };
+    call::<Answer>(command, args).await.map(|answer| answer.items)
 }
 
 #[derive(Deserialize)]
@@ -78,13 +84,27 @@ pub async fn make_dir(path: &str) -> Result<(), String> {
     call::<serde_json::Value>("makeDir", json!({ "path": path })).await.map(|_| ())
 }
 
+#[derive(Deserialize)]
+struct Opened {
+    fd: i32,
+}
+
+impl Opened {
+    fn file(self) -> std::fs::File {
+        // SAFETY: PhoneFiles.kt detached this descriptor from its Java owner for us alone.
+        unsafe { std::fs::File::from_raw_fd(self.fd) }
+    }
+}
+
 /// For writing, the file is created or emptied.
 pub async fn open(path: &str, write: bool) -> Result<tokio::fs::File, String> {
-    #[derive(Deserialize)]
-    struct Answer {
-        fd: i32,
-    }
-    let Answer { fd } = call("open", json!({ "path": path, "write": write })).await?;
-    // SAFETY: PhoneFiles.kt detached this descriptor from its Java owner for us alone.
-    Ok(tokio::fs::File::from_std(unsafe { std::fs::File::from_raw_fd(fd) }))
+    let opened: Opened = call("open", json!({ "path": path, "write": write })).await?;
+    Ok(tokio::fs::File::from_std(opened.file()))
+}
+
+/// `open` for code that is not async. Never on the main thread: Java answers through it.
+pub fn open_blocking(path: &str, write: bool) -> Result<std::fs::File, String> {
+    let plugin = PLUGIN.get().ok_or("The files of the phone are not ready")?;
+    let opened: Opened = plugin.run_mobile_plugin("open", json!({ "path": path, "write": write })).map_err(|error| error.to_string())?;
+    Ok(opened.file())
 }

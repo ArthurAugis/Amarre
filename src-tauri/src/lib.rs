@@ -581,11 +581,11 @@ async fn drag_out(paths: Vec<String>, app: tauri::AppHandle) -> Result<bool, Str
     }
 }
 
-/// Lets the user pick files, or a folder, in the picker of Android. Empty when they give up.
+/// The picker of Android: see `phone::pick`.
 #[cfg(target_os = "android")]
 #[tauri::command]
-async fn phone_pick(folder: bool) -> Result<Vec<phone::Picked>, String> {
-    phone::pick(folder).await
+async fn phone_pick(what: String, name: String) -> Result<Vec<phone::Picked>, String> {
+    phone::pick(&what, &name).await
 }
 
 /// `(bytes, files)` under a folder.
@@ -666,12 +666,17 @@ async fn key_deploy(name: String, host_id: String, trust_fingerprint: Option<Str
     }
 }
 
+/// A text file chosen in a file dialog.
+fn chosen_text(path: &std::path::Path) -> Result<String, String> {
+    String::from_utf8(fsys::read_chosen(path)?).map_err(|_| String::from("not a text file"))
+}
+
 /// `text` holds a pasted private key; otherwise the key is copied from the file at `path`.
-#[tauri::command]
+#[tauri::command(async)]
 fn key_add(name: String, text: Option<String>, path: Option<String>) -> Result<keys::KeyInfo, String> {
     let text = match (text, path) {
         (Some(text), _) => text,
-        (None, Some(path)) => std::fs::read_to_string(&path).map_err(|error| format!("Cannot read file: {error}"))?,
+        (None, Some(path)) => chosen_text(path.as_ref()).map_err(|error| format!("Cannot read file: {error}"))?,
         (None, None) => return Err(String::from("Nothing to import")),
     };
     keys::add(&keys::default_dir()?, &name, &text)
@@ -717,13 +722,13 @@ struct ConfigImported {
 
 /// Adds the hosts of an OpenSSH config (`~/.ssh/config` when `path` is absent).
 /// A server already known (same address, port and user) is left untouched.
-#[tauri::command]
+#[tauri::command(async)]
 fn ssh_config_import(path: Option<String>) -> Result<ConfigImported, String> {
     let source = match path {
         Some(path) => std::path::PathBuf::from(path),
         None => std::env::home_dir().ok_or("User folder not found")?.join(".ssh").join("config"),
     };
-    let text = std::fs::read_to_string(&source).map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+    let text = chosen_text(&source).map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
     let found = sshconfig::parse(&text, &std::env::var("USERNAME").unwrap_or_default());
     let file = hosts::default_file()?;
     let known = hosts::load(&file)?;

@@ -32,17 +32,28 @@ class PhoneFiles(private val activity: Activity) : Plugin(activity) {
   /** Content of the folders visited since the last pick: Android only finds a child by listing them all. */
   private val folders = HashMap<String, MutableMap<String, Doc>>()
 
+  // Every type is offered: Android knows none for .amarre, and would grey those files out.
   @Command
   fun pickFiles(invoke: Invoke) {
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
       .addCategory(Intent.CATEGORY_OPENABLE)
       .setType("*/*")
-      .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+      .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, invoke.getArgs().getBoolean("multiple", false))
     startActivityForResult(invoke, intent, "picked")
   }
 
   @Command
   fun pickFolder(invoke: Invoke) = startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "picked")
+
+  /** A new empty file, where the user wants it and under the name they want. */
+  @Command
+  fun newFile(invoke: Invoke) {
+    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType(UNTYPED)
+      .putExtra(Intent.EXTRA_TITLE, invoke.getArgs().getString("name"))
+    startActivityForResult(invoke, intent, "picked")
+  }
 
   /** Nothing picked: an empty list. */
   @ActivityCallback
@@ -88,8 +99,7 @@ class PhoneFiles(private val activity: Activity) : Plugin(activity) {
   fun open(invoke: Invoke) = later(invoke) {
     val path = invoke.getArgs().getString("path")
     val write = invoke.getArgs().getBoolean("write", false)
-    // A type Android knows would have it change the extension: this one leaves the name alone.
-    val doc = find(path) ?: if (write) create(path, "application/octet-stream") else throw Exception("File not found")
+    val doc = find(path) ?: if (write) create(path, UNTYPED) else throw Exception("File not found")
     val file = activity.contentResolver.openFileDescriptor(address(path, doc), if (write) "wt" else "r")
       ?: throw Exception("Android did not open this file")
     if (write) doc.modified = System.currentTimeMillis() / 1000
@@ -160,6 +170,8 @@ class PhoneFiles(private val activity: Activity) : Plugin(activity) {
   }
 
   private companion object {
+    /** A type Android knows would have it change the extension of a new file: this one leaves the name alone. */
+    const val UNTYPED = "application/octet-stream"
     val ROOT = Regex("(content://[^/]+/(?:tree|document)/[^/]+)/[^/]+(?:/(.+))?", RegexOption.DOT_MATCHES_ALL)
   }
 }

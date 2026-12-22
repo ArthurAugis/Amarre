@@ -17,6 +17,11 @@ use crate::hosts::{self, Host, HostAuth};
 const FORMAT: u32 = 1;
 const AGE_HEADER: &[u8] = b"age-encryption.org/v1";
 pub const MIN_PASSPHRASE: usize = 8;
+/// Cost of turning the passphrase into a key, as a power of two: 18 takes 256 MB of memory.
+/// By default age measures the machine, and a fast PC writes files that a phone refuses or has no memory for.
+const WORK_FACTOR: u8 = 18;
+/// Largest cost accepted: the files written before `WORK_FACTOR` was fixed reach 20 (1 GB) on a fast PC.
+const MAX_WORK_FACTOR: u8 = 22;
 
 #[derive(Serialize, Deserialize)]
 struct KeyFile {
@@ -191,11 +196,12 @@ pub fn export(hosts_file: &Path, destination: &Path, passphrase: Option<&str>, e
                 }
             }
             let plain = serde_json::to_vec(&bundle).map_err(|error| error.to_string())?;
-            let recipient = age::scrypt::Recipient::new(SecretString::from(passphrase.to_owned()));
+            let mut recipient = age::scrypt::Recipient::new(SecretString::from(passphrase.to_owned()));
+            recipient.set_work_factor(WORK_FACTOR);
             age::encrypt(&recipient, &plain).map_err(|error| format!("Encryption failed: {error}"))?
         }
     };
-    std::fs::write(destination, bytes).map_err(|error| format!("Cannot write export: {error}"))?;
+    crate::fsys::write_chosen(destination, &bytes).map_err(|error| format!("Cannot write export: {error}"))?;
     Ok(Exported {
         hosts: bundle.hosts.len(),
         secrets: bundle.secrets.len(),
@@ -216,10 +222,11 @@ pub(crate) fn safe_name(text: &str) -> String {
 /// Merges the file into `hosts_file`. Private keys are written to `keys_dir`
 /// and the key path of the hosts that use them points there.
 pub fn import(hosts_file: &Path, keys_dir: &Path, source: &Path, passphrase: Option<&str>) -> Result<Imported, ImportError> {
-    let bytes = std::fs::read(source).map_err(|error| ImportError::other(format!("Cannot read file: {error}")))?;
+    let bytes = crate::fsys::read_chosen(source).map_err(|error| ImportError::other(format!("Cannot read file: {error}")))?;
     let plain = if bytes.starts_with(AGE_HEADER) {
         let passphrase = passphrase.filter(|typed| !typed.is_empty()).ok_or(ImportError::PassphraseRequired)?;
-        let identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_owned()));
+        let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase.to_owned()));
+        identity.set_max_work_factor(MAX_WORK_FACTOR);
         age::decrypt(&identity, &bytes).map_err(|error| match error {
             age::DecryptError::DecryptionFailed | age::DecryptError::KeyDecryptionFailed | age::DecryptError::NoMatchingKeys => {
                 ImportError::WrongPassphrase
