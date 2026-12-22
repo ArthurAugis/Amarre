@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "What the interface needs on Android only: the back button",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["core:app:allow-register-listener"]
+}

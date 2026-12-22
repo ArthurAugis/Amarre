@@ -11,6 +11,7 @@ import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBro
 import { type FilesView, mountFiles } from "./files";
 import { t, tr } from "./i18n";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
+import { mountBackButton, mountKeyBar, PHONE, touchTerminal, withModifiers } from "./touch";
 import { importTunnels, type Login, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string } | { kind: "agent" };
@@ -158,7 +159,7 @@ function hostRow(host: Host): HTMLElement {
         ),
       ),
     );
-  row.addEventListener("contextmenu", (event) => moveMenu(event, HOST_ORDER, siblings.map((other) => other.id), host.id, t("Move left"), t("Move right")));
+  row.addEventListener("contextmenu", (event) => moveMenu(event, HOST_ORDER, siblings.map((other) => other.id), host.id, PHONE ? t("Move up") : t("Move left"), PHONE ? t("Move down") : t("Move right")));
   if (sftp) return row;
   const edit = iconButton(t("Edit {0}", host.name), "pencil", () => editHost(host));
   edit.classList.add("host-edit");
@@ -1048,6 +1049,20 @@ function createPane(tab: Tab): Pane {
   const findButton = iconButton(t("Find in terminal (Ctrl+Shift+F)"), "search", () => pane.find?.());
   findButton.classList.add("leaf-find");
   findButton.hidden = true;
+  // On a phone, one pane shows at a time: this button takes the place of the splits (styles.css).
+  const swapButton = iconButton(t("Next pane"), "swap", () => {
+    const all = panesOf(tab);
+    const next = all[(all.indexOf(pane) + 1) % all.length];
+    focusPane(next);
+    next.term?.focus();
+  });
+  swapButton.classList.add("leaf-swap");
+  const splitButtons = [
+    iconButton(t("Split right"), "right", () => splitPane(pane, "row")),
+    iconButton(t("Split down"), "down", () => splitPane(pane, "column")),
+    iconButton(t("Maximize or restore"), "max", () => toggleMax(pane)),
+  ];
+  for (const button of splitButtons) button.classList.add("leaf-split");
   pane.el = el(
     "section",
     { className: "leaf" },
@@ -1057,9 +1072,8 @@ function createPane(tab: Tab): Pane {
       title,
       findButton,
       historyButton,
-      iconButton(t("Split right"), "right", () => splitPane(pane, "row")),
-      iconButton(t("Split down"), "down", () => splitPane(pane, "column")),
-      iconButton(t("Maximize or restore"), "max", () => toggleMax(pane)),
+      swapButton,
+      ...splitButtons,
       iconButton(t("Close pane"), "close", () => closePane(pane)),
     ),
     body,
@@ -1325,6 +1339,7 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
   pane.el.querySelector<HTMLElement>(".leaf-find")!.hidden = false;
   pane.find = () => openSearch(term, search, screen);
   term.open(screen);
+  touchTerminal(term, screen);
   if (screen.offsetParent !== null) fit.fit();
 
   pane.host = host;
@@ -1336,7 +1351,8 @@ function startTerminal(pane: Pane, host: Host, session?: number | null): void {
   });
   pane.observer.observe(screen);
 
-  term.onData((data) => {
+  term.onData((typed) => {
+    const data = withModifiers(typed);
     if (data === "\r") noteCommand(pane);
     if (pane.sessionId !== null) invoke("ssh_write", { id: pane.sessionId, data });
     else if (data === "\r" && !pane.connecting) connect(pane);
@@ -1661,7 +1677,8 @@ function tabMenu(event: MouseEvent, tab: Tab): void {
  * A lone tab dropped between two tabs of a group joins it; dragged away from its own group, it leaves it.
  */
 function startDrag(down: PointerEvent, moving: Tab[], asGroup: boolean): void {
-  if (down.button !== 0) return;
+  // A finger scrolls the bar; its long press opens the menu.
+  if (down.button !== 0 || down.pointerType === "touch") return;
   const origin = down.clientX;
   const move = (event: PointerEvent) => {
     if (!dragged && Math.abs(event.clientX - origin) < 6) return;
@@ -1965,6 +1982,8 @@ function openFiles(host: Host): void {
   const [left, right] = panesOf(tab);
   startFiles(left, null);
   startFiles(right, host);
+  // The one pane a phone shows: the server.
+  if (PHONE) focusPane(right);
 }
 
 function layout(kind: "columns" | "grid"): void {
@@ -2053,6 +2072,12 @@ listen("adopt", adopt);
 byId("layout-columns").addEventListener("click", () => layout("columns"));
 byId("layout-grid").addEventListener("click", () => layout("grid"));
 
+mountKeyBar(() => active?.focused?.term);
+mountBackButton(() => {
+  const inSession = home.hidden === true;
+  if (inSession) showHome(true);
+  return inSession;
+});
 hideBrowser();
 customTips();
 document.querySelectorAll("select").forEach(customSelect);

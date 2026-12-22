@@ -33,6 +33,7 @@ const LINE = {
   right: "M2 3h12v10H2z M8 3v10",
   down: "M2 3h12v10H2z M2 8h12",
   max: "M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3",
+  swap: "M3 5.5h9 M9.5 3 12 5.5 9.5 8 M13 10.5H4 M6.5 8 4 10.5 6.5 13",
   close: "M4 4l8 8 M12 4l-8 8",
   chevron: "M4 6l4 4 4-4",
   previous: "M4 10l4-4 4 4",
@@ -265,7 +266,8 @@ export function customTips(): void {
     }
     if (target === shownFor) return;
     hide();
-    if (!target) return;
+    // A finger does not hover: the tip would pop up under it.
+    if (!target || event.pointerType === "touch") return;
     shownFor = target;
     timer = window.setTimeout(() => show(target), 500);
   });
@@ -316,7 +318,17 @@ export type MenuItem = [label: string, run: (item: HTMLElement) => void, options
 export function contextMenu(event: MouseEvent, items: MenuItem[]): void {
   event.preventDefault();
   const list = el("div", { className: "select-list", role: "menu" });
-  list.popover = "auto";
+  // A long press opens the menu under a finger still down, whose release would close an "auto" popover at once.
+  const touch = (event as PointerEvent).pointerType === "touch";
+  list.popover = touch ? "manual" : "auto";
+  if (touch) {
+    const away = (down: PointerEvent) => {
+      if (list.contains(down.target as Node)) return;
+      window.removeEventListener("pointerdown", away, true);
+      if (list.isConnected) list.hidePopover();
+    };
+    window.addEventListener("pointerdown", away, true);
+  }
   list.append(
     ...items.map(([label, run, options]) => {
       const item = el("button", { type: "button", role: "menuitem", className: options?.danger ? "danger" : "", textContent: label });

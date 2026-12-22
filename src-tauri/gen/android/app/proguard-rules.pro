@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Called by the page (src/touch.ts), which the optimizer cannot see.
+-keepclassmembers class local.amarre.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -1,15 +1,33 @@
 package local.amarre
 
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.os.Bundle
 import android.system.Os
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  /** Used by src/touch.ts. The web view only ever shows the pages built into the app. */
+  private inner class Bridge {
+    @JavascriptInterface
+    fun clipboard(): String =
+      getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
+
+    @JavascriptInterface
+    fun leave() = runOnUiThread { moveTaskToBack(true) }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.addJavascriptInterface(Bridge(), "AmarreAndroid")
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Android sets neither to a folder the app may write to. The Rust side keeps its files under HOME
     // (.config/amarre, .ssh/known_hosts), as on Linux. Set before any of its threads starts.

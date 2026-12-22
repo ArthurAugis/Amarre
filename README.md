@@ -107,7 +107,7 @@ On Linux, the same command with `--bundles deb,rpm,appimage` writes the packages
 
 ### Android (prototype)
 
-The Android version is a work in progress and is not in the releases: hosts, saved passwords (encrypted by a key of the Android Keystore) and terminals work, on the desktop interface. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
+The Android version is a work in progress and is not in the releases: hosts, saved passwords (encrypted by a key of the Android Keystore), terminals and the files of the server work, on an interface made for touch: navigation at the bottom, a row of keys above the keyboard (Esc, Tab, Ctrl, Alt, arrows, Paste), a long press for the menus, one pane at a time. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
 
 ```powershell
 rustup target add aarch64-linux-android
@@ -143,6 +143,8 @@ That scenario is Windows only. The Linux build has a shorter one, run in a conta
 ```powershell
 npm run build; docker run --rm -v "${PWD}:/app" -v amarre-target:/target -v amarre-cargo:/usr/local/cargo/registry rust:1-bookworm sh /app/e2e/linux.sh
 ```
+
+The Android version has its own scenario, run with real taps on an emulator or a phone plugged in. It erases the data of the debug app on that device; the commands to start it are at the top of [e2e/android.mjs](e2e/android.mjs).
 
 ## Translations
 
@@ -214,7 +216,7 @@ docs/screenshots/ Images of this README
 - Messages written by Windows or by the server (the reason of a refused connection, of a file error) are shown as received; file sizes and dates keep one format in every language.
 
 - Linux: files cannot be dragged out of the window; on Wayland the window does not come back at its place (the size does); only the AppImage updates itself from Settings. No macOS or iOS version.
-- Android (prototype): no touch interface yet, sessions may end when the app goes to the background, no access to the files of the phone, no in-app update, a single window.
+- Android (prototype): no selection of text in the terminal, sessions may end when the app goes to the background, no access to the files of the phone, no in-app update, a single window.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Only the main window reopens where it was, with its size; the other windows reopen at the default place and size.

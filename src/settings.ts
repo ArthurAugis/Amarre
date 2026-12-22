@@ -7,6 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "./backend";
 import { el, flyout } from "./dom";
 import { languages, setLanguage, t } from "./i18n";
+import { PHONE } from "./touch";
 
 /** The colours a theme sets. The rest of the palette is derived from them in styles.css and in `apply`. */
 const KEYS = [
@@ -397,11 +398,16 @@ function render(): void {
     el("p", { className: "setting-label", textContent: t("Scrollback") }),
     segmented(t("Scrollback"), SCROLLBACKS, (lines) => t("{0} lines", lines.toLocaleString("en-US")), terminal.scrollback, (lines) => (terminal.scrollback = lines)),
     el("label", { className: "switch-row" }, reconnect, t("Reconnect automatically when the connection drops")),
+    // Limitation: on Android no assistant can start Amarre, and new versions are installed by hand.
+    ...(PHONE ? [] : [...shortcuts(), ...assistants(), ...updates()]),
+  );
+}
+
+function shortcuts(): HTMLElement[] {
+  return [
     el("h2", { textContent: t("Keyboard shortcuts") }),
     el("dl", { className: "shortcuts" }, ...SHORTCUTS.flatMap(([keys, what]) => [el("dt", {}, el("kbd", { textContent: keys })), el("dd", { textContent: what })])),
-    ...assistants(),
-    ...updates(),
-  );
+  ];
 }
 
 // ---------------------------------------------------------- AI assistants
@@ -530,4 +536,4 @@ getVersion().then((value) => {
   render();
 });
 // One window asks, not each of them.
-if (settings.updates && getCurrentWebview().label === "main") checkUpdates(false);
+if (!PHONE && settings.updates && getCurrentWebview().label === "main") checkUpdates(false);

@@ -2157,3 +2157,175 @@ body {
     display: none;
   }
 }
+
+/* ---- phone (Android): `phone` is set on the page by touch.ts ---- */
+
+.leaf-swap,
+#keybar {
+  display: none;
+}
+
+.phone body {
+  grid-template-rows: 48px minmax(0, 1fr) auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Nothing here has a use on a phone: one window, one pane at a time, no assistant to start Amarre. */
+.phone :is(#menu-toggle, #brand, #layouts, #window-controls, .leaf-split, .gutter, .nav-item .count, .switch-row:has(#f-ai)) {
+  display: none;
+}
+
+.phone :is(#home-tab, #sftp-tab, .tab) {
+  height: 40px;
+}
+
+.phone :is(#home-tab, #sftp-tab) {
+  padding: 0 14px;
+}
+
+.phone .tab-close {
+  width: 40px;
+  height: 40px;
+}
+
+/* The sidebar becomes a bar under the home page, and leaves its place to the terminal during a session. */
+.phone #workspace {
+  flex-direction: column-reverse;
+}
+
+.phone #sidebar {
+  flex-direction: row;
+  gap: 0;
+  width: auto;
+  padding: 4px;
+  border-right: 0;
+  border-top: 1px solid var(--bg);
+}
+
+.phone #sidebar.away {
+  display: none;
+}
+
+.phone .nav-item {
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 52px;
+  margin: 0;
+  overflow: hidden;
+  font-size: 11px;
+}
+
+.phone :is(#hosts, #keys, #tunnels, #settings) {
+  padding-inline: 12px;
+}
+
+/* Fingers need room, and nothing to hover: the actions of a card always show. */
+.phone :is(button.icon, .leaf > header .icon) {
+  width: 40px;
+  height: 40px;
+  opacity: 1;
+}
+
+.phone .leaf > header {
+  height: 44px;
+}
+
+.phone .grip {
+  width: 28px;
+  min-height: 40px;
+}
+
+.phone .host-open {
+  height: 64px;
+  padding-right: 60px;
+}
+
+.phone :is(.host-edit, .host-files, .host-deploy) {
+  top: 12px;
+  background: none;
+}
+
+.phone .host-edit {
+  right: 8px;
+}
+
+.phone .host-files {
+  right: 50px;
+}
+
+.phone .host-deploy {
+  right: 92px;
+}
+
+.phone .host:has(.host-files) .host-open {
+  padding-right: 100px;
+}
+
+.phone .host:has(.host-deploy) .host-open {
+  padding-right: 142px;
+}
+
+.phone :is(.select-list button, .flyout button, .files-bar button, .files-path, .files-transfer button, .files-transfer .select-button, dialog button) {
+  min-height: 40px;
+}
+
+.phone .files-path {
+  flex-basis: calc(100% - 100px);
+}
+
+.phone .files-list tbody tr {
+  height: 44px;
+}
+
+.phone #host-dialog {
+  width: 100%;
+  max-width: none;
+  border-left: 0;
+}
+
+.phone .swatches {
+  flex-wrap: wrap;
+}
+
+/* One pane at a time: the focused one, and the splits that lead to it. */
+.phone .split > :not(.focused, :has(.focused)) {
+  display: none;
+}
+
+.phone .split .leaf-swap {
+  display: inline-flex;
+}
+
+.phone .history {
+  flex: 1 0 100%;
+  max-width: none;
+}
+
+.phone .leaf-body:has(.history) .screen {
+  display: none;
+}
+
+/* Keys a phone keyboard lacks, while a terminal shows. */
+.phone body:has(#roots:not([hidden]) .tab-root:not([hidden]) .leaf.focused .screen) #keybar {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--chrome);
+}
+
+#keybar button {
+  flex: none;
+  min-width: 42px;
+  height: 40px;
+  padding: 0 10px;
+}
+
+#keybar button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}

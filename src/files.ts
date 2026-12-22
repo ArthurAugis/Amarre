@@ -7,6 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "./backend";
 import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem } from "./dom";
 import { t, tr } from "./i18n";
+import { PHONE } from "./touch";
 
 type FsRef = { kind: "local" } | { kind: "remote"; id: number };
 
@@ -268,7 +269,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     const up = el("tr", {}, el("td", { className: "files-name" }, icon("folder"), ".."), el("td"), el("td"), el("td"));
     up.dataset.kind = "dir";
     up.dataset.name = "..";
-    up.addEventListener("dblclick", () => load(parentOf(view.path)));
+    up.addEventListener(PHONE ? "click" : "dblclick", () => load(parentOf(view.path)));
     rows.replaceChildren(
       ...(parentOf(view.path) === view.path ? [] : [up]),
       ...entries.map((entry, index) => {
@@ -283,7 +284,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
         row.dataset.kind = entry.kind;
         row.dataset.name = entry.name;
         row.addEventListener("pointerdown", (event) => {
-          if (event.button !== 0) return;
+          if (event.button !== 0 || PHONE) return;
           if (event.shiftKey) {
             const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
             selected.clear();
@@ -300,14 +301,25 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
             anchor = index;
             dragged = { from: view, send: (to) => send(to), out: dragOut };
           }
-          removeButton.textContent = t("Delete");
-          for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
+          showSelection();
         });
         // A link opens like a folder; if it leads to a file, the server will say so.
-        row.addEventListener("dblclick", () => (entry.kind === "file" ? edit(entry.name) : load(view.join(entry.name))));
+        if (!PHONE) row.addEventListener("dblclick", () => (entry.kind === "file" ? edit(entry.name) : load(view.join(entry.name))));
+        // A tap opens a folder or picks a file. Once something is picked (a long press picks a folder), taps pick more.
+        else
+          row.addEventListener("click", () => {
+            if (entry.kind !== "file" && selected.size === 0) return load(view.join(entry.name));
+            if (!selected.delete(entry.name)) selected.add(entry.name);
+            showSelection();
+          });
         return row;
       }),
     );
+  }
+
+  function showSelection(): void {
+    removeButton.textContent = t("Delete");
+    for (const row of rows.children) row.ariaSelected = String(selected.has((row as HTMLElement).dataset.name!));
   }
 
   async function load(path: string): Promise<void> {
@@ -381,8 +393,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
       anchor = entries.indexOf(entry);
     }
     if (!entry) selected.clear();
-    for (const other of rows.children) other.ariaSelected = String(selected.has((other as HTMLElement).dataset.name!));
-    removeButton.textContent = t("Delete");
+    showSelection();
     const count = selected.size;
     const items: MenuItem[] = [];
     if (entry && entry.kind !== "file" && count === 1) items.push([t("Open"), () => load(view.join(entry.name))]);
