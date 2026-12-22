@@ -17,6 +17,7 @@ pub fn install(app: &tauri::App) {
 }
 
 /// The scenario also runs in the windows opened later: it tells them apart by their label.
+#[cfg(desktop)]
 pub fn inject_if_testing(window: tauri::WebviewWindow) {
     if let Some(script) = std::env::var("AMARRE_E2E").ok().and_then(|path| std::fs::read_to_string(path).ok()) {
         inject(window, script);

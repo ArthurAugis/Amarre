@@ -105,6 +105,17 @@ Output:
 
 On Linux, the same command with `--bundles deb,rpm,appimage` writes the packages under `src-tauri/target/release/bundle/`.
 
+### Android (prototype)
+
+The Android version is a work in progress and is not in the releases: hosts, saved passwords (encrypted by a key of the Android Keystore) and terminals work, on the desktop interface. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
+
+```powershell
+rustup target add aarch64-linux-android
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"; $env:NDK_HOME = "$env:ANDROID_HOME\ndk\28.2.13676358"; npm run tauri android build -- --debug --apk --target aarch64
+```
+
+The APK is written to `src-tauri/gen/android/app/build/outputs/apk/universal/debug/`. For the emulator, use the target `x86_64`.
+
 ## Tests
 
 Type check:
@@ -202,7 +213,8 @@ docs/screenshots/ Images of this README
 
 - Messages written by Windows or by the server (the reason of a refused connection, of a file error) are shown as received; file sizes and dates keep one format in every language.
 
-- Linux: files cannot be dragged out of the window; on Wayland the window does not come back at its place (the size does); only the AppImage updates itself from Settings. No macOS or mobile version.
+- Linux: files cannot be dragged out of the window; on Wayland the window does not come back at its place (the size does); only the AppImage updates itself from Settings. No macOS or iOS version.
+- Android (prototype): no touch interface yet, sessions may end when the app goes to the background, no access to the files of the phone, no in-app update, a single window.
 - `Include`, `Match` and wildcard `Host` entries of `~/.ssh/config` are ignored on import, and so is `ProxyJump`.
 - A jump host that asks for a one-time code is not supported; the host behind it can ask for one.
 - Only the main window reopens where it was, with its size; the other windows reopen at the default place and size.

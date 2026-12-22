@@ -1,3 +1,4 @@
+#[cfg(desktop)]
 mod bounds;
 mod bundle;
 #[cfg(windows)]
@@ -211,18 +212,27 @@ fn move_offer(label: String, payload: String, app: tauri::AppHandle, moves: Stat
 
 /// A secondary window. `x`, `y`: logical position.
 fn build_window(app: &tauri::AppHandle, label: &str, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
-    let mut builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
-        .title("Amarre")
-        .inner_size(1100.0, 700.0)
-        .min_inner_size(760.0, 400.0)
-        .decorations(false);
-    if let (Some(x), Some(y)) = (x, y) {
-        builder = builder.position(x, y);
+    // Limitation: a single window on Android.
+    #[cfg(mobile)]
+    {
+        let _ = (app, label, x, y);
+        Err(String::from("Several windows are not available on this system"))
     }
-    let _window = builder.build().map_err(|error| error.to_string())?;
-    #[cfg(debug_assertions)]
-    e2e::inject_if_testing(_window);
-    Ok(())
+    #[cfg(desktop)]
+    {
+        let mut builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+            .title("Amarre")
+            .inner_size(1100.0, 700.0)
+            .min_inner_size(760.0, 400.0)
+            .decorations(false);
+        if let (Some(x), Some(y)) = (x, y) {
+            builder = builder.position(x, y);
+        }
+        let _window = builder.build().map_err(|error| error.to_string())?;
+        #[cfg(debug_assertions)]
+        e2e::inject_if_testing(_window);
+        Ok(())
+    }
 }
 
 fn next_label(moves: &Moves) -> String {
@@ -724,12 +734,13 @@ struct UpdateInfo {
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
     // Debug builds never go to the network: the end-to-end scenario names the version to announce.
-    #[cfg(debug_assertions)]
+    // Limitation: Android has no in-app update yet, the updater plugin is for desktops.
+    #[cfg(any(debug_assertions, mobile))]
     {
         let _ = app;
         Ok(std::env::var("AMARRE_FAKE_UPDATE").ok().map(|version| UpdateInfo { version, notes: String::new() }))
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, mobile)))]
     {
         use tauri_plugin_updater::UpdaterExt;
         let update = app.updater().map_err(|error| error.to_string())?.check().await.map_err(|error| error.to_string())?;
@@ -740,12 +751,12 @@ async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, Strin
 /// Downloads the newer release, checks its signature against the key built into the app, installs it and restarts.
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, mobile))]
     {
         let _ = app;
         Err(String::from("Updates are disabled in debug builds"))
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, mobile)))]
     {
         use tauri_plugin_updater::UpdaterExt;
         let update = app.updater().map_err(|error| error.to_string())?.check().await.map_err(|error| error.to_string())?;
@@ -765,6 +776,7 @@ pub fn run() {
     let store = windows_native_keyring_store::Store::new().expect("Windows Credential Manager unavailable");
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new().expect("Secret Service unavailable");
+    #[cfg(desktop)]
     keyring_core::set_default_store(store);
 
     // Started by an AI assistant: no window, a JSON-RPC conversation on the standard input and output.
@@ -777,17 +789,10 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::new(Sessions::default()))
         .manage(Files::default())
         .manage(Moves::default())
         .manage(Tunnels::default())
-        .manage(bounds::Remembered::default())
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
-                bounds::remember(window);
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             hosts_list,
             host_save,
@@ -837,8 +842,19 @@ pub fn run() {
             bundle_import,
             ssh_config_import
         ]);
+    #[cfg(desktop)]
+    let builder =
+        builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(bounds::Remembered::default()).on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                bounds::remember(window);
+            }
+        });
     let builder = builder.setup(|app| {
+        #[cfg(desktop)]
         bounds::restore(app);
+        // Encrypted by a key of the Android Keystore. Opened here: the store needs the activity, not there yet in `run`.
+        #[cfg(target_os = "android")]
+        keyring_core::set_default_store(android_native_keyring_store::Store::new()?);
         #[cfg(debug_assertions)]
         e2e::install(app);
         Ok(())

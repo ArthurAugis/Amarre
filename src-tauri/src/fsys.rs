@@ -421,9 +421,15 @@ impl Fs {
 }
 
 /// Sends a file or a folder of this computer to the trash of the desktop (freedesktop.org Trash).
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn recycle(path: &str) -> Result<(), String> {
     trash::delete(path).map_err(|error| format!("Cannot move to the trash: {error}"))
+}
+
+/// Android has no trash: refused, rather than deleted for good behind an interface that promises a trash.
+#[cfg(target_os = "android")]
+fn recycle(_path: &str) -> Result<(), String> {
+    Err(String::from("Android has no trash: this file cannot be deleted from here"))
 }
 
 /// Sends a file or a folder of this computer to the Recycle Bin, without any window of the shell.
