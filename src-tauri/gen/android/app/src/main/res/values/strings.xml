@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"Amarre"</string>
     <string name="main_activity_title">"Amarre"</string>
+    <string name="sessions_channel">Open sessions</string>
 </resources>

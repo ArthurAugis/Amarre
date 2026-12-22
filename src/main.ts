@@ -11,7 +11,7 @@ import { byId, contextMenu, customSelect, customSuggest, customTips, el, hideBro
 import { type FilesView, mountFiles } from "./files";
 import { t, tr } from "./i18n";
 import { autoReconnect, customThemes, importThemes, matchColours, mountSettings, onTheme, terminalOptions } from "./settings";
-import { mountBackButton, mountKeyBar, PHONE, touchTerminal, withModifiers } from "./touch";
+import { keepAlive, mountBackButton, mountKeyBar, PHONE, touchTerminal, withModifiers } from "./touch";
 import { importTunnels, type Login, mountTunnels, savedTunnels, type Tunnel } from "./tunnels";
 
 type HostAuth = { kind: "password" } | { kind: "key"; path: string } | { kind: "agent" };
@@ -923,6 +923,13 @@ function describe(error: ConnectError): string {
 
 function setState(pane: Pane, state: "connecting" | "connected" | "closed"): void {
   pane.el.dataset.state = state;
+  countSessions();
+}
+
+/** Sessions open, opening or about to reconnect: what the notification of Android stands for. */
+function countSessions(): void {
+  const open = [...paneByEl.values()].filter(({ host, retry, el }) => host !== null && (retry !== null || ["connecting", "connected"].includes(el.dataset.state ?? "")));
+  keepAlive("sessions", open.length);
 }
 
 function note(pane: Pane, text: string): void {
@@ -939,6 +946,7 @@ function retrySoon(pane: Pane, attempt: number, why: string): void {
   const next = t("Reconnecting in {0} s (attempt {1} of {2}). Press Enter to retry now.", seconds, attempt + 1, RETRY_DELAYS.length);
   pane.term?.write(`\r\n\x1b[33m${why}\x1b[0m\r\n\x1b[2m${next}\x1b[0m\r\n`);
   pane.retry = window.setTimeout(() => connect(pane, null, attempt + 1), seconds * 1000);
+  countSessions();
 }
 
 /** Where the output of a session lands in this window. */
@@ -1435,6 +1443,7 @@ function disposePane(pane: Pane): void {
   pane.observer?.disconnect();
   pane.term?.dispose();
   paneByEl.delete(pane.el);
+  countSessions();
 }
 
 // --------------------------------------------------------------- splits

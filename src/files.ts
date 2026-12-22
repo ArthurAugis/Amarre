@@ -7,7 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "./backend";
 import { contextMenu, customSelect, el, flyout, icon, iconButton, type MenuItem } from "./dom";
 import { t, tr } from "./i18n";
-import { PHONE } from "./touch";
+import { keepAlive, PHONE } from "./touch";
 
 type FsRef = { kind: "local" } | { kind: "remote"; id: number };
 
@@ -85,6 +85,8 @@ const views = new Set<View>();
 /** What "Copy" or "Cut" picked, for "Paste" in any file pane of this window. `host`: null for the local disk. */
 let clipboard: { fs: FsRef; host: string | null; paths: string[]; cut: boolean } | null = null;
 let nextJob = 1;
+/** Transfers under way, in all the panes. */
+let transfers = 0;
 /** Selection being dragged to another pane. */
 let dragged: { from: View; send(to: View): void; out(): void; gone?: boolean } | null = null;
 
@@ -681,6 +683,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     if (to.path === "" && to.fs.kind === "local") return void (message.textContent = t("Pick a destination folder, not the drive list"));
 
     job = nextJob++;
+    keepAlive("transfers", ++transfers);
     cancelButton.hidden = false;
     report.hidden = true;
     message.textContent = "";
@@ -699,6 +702,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
     } catch (error) {
       message.textContent = String(error);
     }
+    keepAlive("transfers", --transfers);
     job = null;
     cancelButton.hidden = true;
     progress.textContent = "";

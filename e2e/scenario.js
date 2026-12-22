@@ -864,9 +864,19 @@
 
     // --- app tooltips in place of the browser ones
     const hovered = $("#layout-grid");
+    // The real pointer, when it rests on the window, hovers too as the page changes under it: that would move the tip away.
+    let realHovers = 0;
+    const ignoreReal = (event) => {
+      if (!event.isTrusted) return;
+      realHovers += 1;
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("pointerover", ignoreReal, true);
     hovered.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     await check("title removed on hover, text kept for the app", !hovered.hasAttribute("title") && hovered.dataset.tip === "Grid of four panes" && !$(".tip").matches(":popover-open"));
     await until("tooltip shown after a delay", () => $(".tip").matches(":popover-open") && $(".tip").textContent === "Grid of four panes", 3000);
+    window.removeEventListener("pointerover", ignoreReal, true);
+    await check("real pointer kept out of the tooltip step", true, `${realHovers} hovers ignored`);
     window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await check("tooltip hidden on click", !$(".tip").matches(":popover-open"));
 

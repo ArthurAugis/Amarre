@@ -12,8 +12,24 @@ document.documentElement.classList.toggle("phone", PHONE);
 /** What MainActivity.kt offers the page: the web view gives access neither to the clipboard nor to the activity. */
 declare global {
   interface Window {
-    AmarreAndroid?: { clipboard(): string; leave(): void };
+    AmarreAndroid?: { clipboard(): string; leave(): void; keepAlive(text: string, busy: boolean): void };
   }
+}
+
+/** What must go on when the app leaves the screen. Android kills an app in the background unless a notification says why it runs. */
+const live = { sessions: 0, tunnels: 0, transfers: 0 };
+let told = "";
+
+export function keepAlive(kind: keyof typeof live, count: number): void {
+  live[kind] = count;
+  const text = [
+    ...(live.sessions ? [t("Sessions: {0}", live.sessions)] : []),
+    ...(live.tunnels ? [t("Tunnels: {0}", live.tunnels)] : []),
+    ...(live.transfers ? [t("Transfers: {0}", live.transfers)] : []),
+  ].join(", ");
+  if (text === told) return;
+  told = text;
+  window.AmarreAndroid?.keepAlive(text, live.transfers > 0);
 }
 
 /** Ctrl and Alt of the key bar stay down until the next key, as on every phone terminal: a finger cannot hold them. */

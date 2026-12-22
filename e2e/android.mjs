@@ -104,6 +104,9 @@ const back = async () => {
   await sleep(500);
 };
 const keyboardShown = () => /mInputShown=true/.test(shell("dumpsys", "input_method"));
+const service = () => shell("dumpsys", "activity", "services", APP).includes("isForeground=true");
+/** Text of the notification of the app, if any. */
+const notified = () => shell("dumpsys", "notification", "--noredact").match(/pkg=local\.amarre[\s\S]*?android\.text=\w+ \((.*?)\)/)?.[1] ?? "";
 const start = async () => {
   shell("am", "start", "-W", "-n", `${APP}/.MainActivity`);
   await attach();
@@ -114,6 +117,8 @@ try {
   adb("reverse", "tcp:2222", "tcp:2222");
   shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1");
   shell("pm", "clear", APP);
+  // The question of Android would cover the page.
+  shell("pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
   await start();
   await locate();
 
@@ -160,6 +165,7 @@ try {
   await until("fingerprint", `$("#host-key").open`);
   await tap(`$("#host-key button[value=trust]")`);
   await until("connected", `screen().includes("Amarre test server")`);
+  check("a session open: kept alive, with its notification", service() && notified() === "Sessions: 1", notified());
   check("navigation gone during a session", await page(`!seen($("#sidebar"))`));
   await tap(`$(".leaf.focused .screen")`);
   await sleep(800);
@@ -242,6 +248,11 @@ try {
   check("back leaves the session for the home page", await page(`seen($("#sidebar")) && $$(".tab").length === 1`));
   await back();
   check("back on the home page leaves the app, still running", shell("pidof", APP) !== "" && !/mCurrentFocus.*local\.amarre/.test(shell("dumpsys", "window")));
+  // What Android does when it lacks memory: kills the apps in the background, unless a service keeps them.
+  const pid = shell("pidof", APP);
+  shell("am", "kill", APP);
+  await sleep(1500);
+  check("Android does not kill the app in the background", shell("pidof", APP) === pid);
   await start();
   check("the session survived", await page(`$$(".tab").length === 1 && $(".leaf").dataset.state === "connected"`));
 
@@ -269,7 +280,12 @@ try {
   await tap(`shown()[0].querySelector(".leaf-swap")`);
   check("the button shows the other pane", await page(`shown().length === 1 && !row("public")`));
   shot("8-local");
-  await page(`void location.reload()`).catch(() => {});
+  check("two sessions counted", notified() === "Sessions: 2", notified());
+
+  // ---- nothing open any more
+  await page(`$$(".tab-close").forEach((n) => n.click())`);
+  await sleep(500);
+  check("every tab closed: service and notification gone", !service() && notified() === "", notified());
 } catch (error) {
   failed += 1;
   console.log(`FAIL ${error.message}`);

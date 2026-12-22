@@ -1,7 +1,10 @@
 package local.amarre
 
+import android.Manifest
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.system.Os
 import android.view.View
@@ -15,6 +18,21 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
   /** Used by src/touch.ts. The web view only ever shows the pages built into the app. */
   private inner class Bridge {
+    private var asked = false
+
+    /** `text`: what is open, for the notification; empty when nothing is. `busy`: a transfer is running. */
+    @JavascriptInterface
+    fun keepAlive(text: String, busy: Boolean) = runOnUiThread {
+      // Refused, the sessions are kept all the same: only the notification is missing.
+      if (text.isNotEmpty() && !asked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) {
+        asked = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { }
+      }
+      SessionService.update(this@MainActivity, text, busy)
+    }
+
     @JavascriptInterface
     fun clipboard(): String =
       getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""

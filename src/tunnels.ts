@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./backend";
 import { el, icon, iconButton } from "./dom";
 import { t } from "./i18n";
+import { keepAlive } from "./touch";
 
 type Kind = "local" | "remote" | "dynamic";
 
@@ -206,6 +207,7 @@ export function mountTunnels(
 
   function render(): void {
     const tunnels = stored();
+    keepAlive("tunnels", running.size);
     count.textContent = running.size > 0 ? String(running.size) : "";
     list.className = tunnels.length > 0 ? "host-grid" : "";
     list.replaceChildren(...(tunnels.length > 0 ? tunnels.map(row) : [el("p", { className: "hint", textContent: t("No tunnels yet.") })]));
