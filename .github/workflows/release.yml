@@ -2,7 +2,8 @@ name: Release
 
 # Builds the Windows installer and the Linux packages, signed for the updater, and publishes a GitHub release
 # with the updater manifest (latest.json),
-# which is what offers the update to installed copies of Amarre.
+# which is what offers the update to installed copies of Amarre. The Android APK joins the release afterwards:
+# a failure there leaves the desktop release complete.
 # Runs when a tag such as v0.2.0 is pushed, or by hand from the Actions tab: the release is then named
 # after the version in src-tauri/tauri.conf.json, and its tag is created if missing.
 on:
@@ -60,3 +61,59 @@ jobs:
           releaseName: Amarre v__VERSION__
           releaseDraft: false
           args: --bundles ${{ matrix.bundles }}
+
+  android:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Every version must be signed with the same key: Android refuses an update signed with another one.
+      - name: Build and sign the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD are missing: see README.md"
+            exit 1
+          fi
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/amarre.jks"
+          printf %s "$KEYSTORE_BASE64" | base64 -di > "$ANDROID_KEYSTORE"
+          npm run tauri android build -- --apk --target aarch64 --ci
+
+      - name: Check the signature and add the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          apk="Amarre_${version}_android-arm64.apk"
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs "$apk"
+          gh release upload "v$version" "$apk" --clobber

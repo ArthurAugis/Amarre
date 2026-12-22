@@ -323,7 +323,9 @@ try {
 
   // ---- files of the phone, by the picker of Android
   const stamp = String(Date.now());
-  shell(`mkdir -p '${PHONE_DIR}/folder/sub' '${PHONE_DIR}/saved' && echo one-${stamp} > '${PHONE_DIR}/one file.txt' && echo deep-${stamp} > '${PHONE_DIR}/folder/sub/deep.txt'`);
+  // A new name each time: the recent files of the picker also show the copies saved by the runs before.
+  const oneFile = `one file ${stamp}.txt`;
+  shell(`mkdir -p '${PHONE_DIR}/folder/sub' '${PHONE_DIR}/saved' && echo one-${stamp} > '${PHONE_DIR}/${oneFile}' && echo deep-${stamp} > '${PHONE_DIR}/folder/sub/deep.txt'`);
   // The picker only shows what Android has indexed.
   shell("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary");
   const done = async (label) => {
@@ -337,10 +339,13 @@ try {
   await unpick();
   shot("8-files-buttons");
   await tap(`named(".files-transfer button", "Send files")`);
-  // Shown whether the picker opens on the recent files or where it was left.
-  await tapNative(/^one file\.txt$/);
+  // The picker reopens where it was left: to the recent files, by its side panel, once it has slid in.
+  await tapNative(/^Show roots$/);
+  await sleep(1000);
+  await tapNative(/^Recent$/);
+  await tapNative(new RegExp(`^${oneFile}$`));
   let told = await done("file sent");
-  check("a file of the phone is sent", told.includes("1 file copied") && (await page(`Boolean(row("one file.txt"))`)), told);
+  check("a file of the phone is sent", told.includes("1 file copied") && (await page(`Boolean(row("${oneFile}"))`)), told);
   await tap(`named(".files-transfer button", "Send a folder")`);
   await pickFolder("folder");
   told = await done("folder sent");
@@ -348,13 +353,13 @@ try {
 
   // Back to the phone, in another folder: what comes back must be what left.
   await unpick();
-  await tap(`row("one file.txt")`);
+  await tap(`row("${oneFile}")`);
   // Once something is picked, a tap picks a folder too.
   await tap(`row("folder")`);
   await tap(`named(".files-transfer button", "Save to the phone")`);
   await pickFolder("saved");
   told = await done("saved");
-  const back1 = [onPhone("saved/one file.txt"), onPhone("saved/folder/sub/deep.txt")];
+  const back1 = [onPhone(`saved/${oneFile}`), onPhone("saved/folder/sub/deep.txt")];
   check("both are saved to the phone, content intact", back1[0] === `one-${stamp}` && back1[1] === `deep-${stamp}`, [told, ...back1]);
   shot("9-saved");
   await tap(`named(".files-transfer button", "Send files")`);

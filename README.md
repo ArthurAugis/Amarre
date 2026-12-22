@@ -1,6 +1,6 @@
 # Amarre
 
-A local-first SSH and SFTP client for Windows and Linux, built with Rust and Tauri 2.
+A local-first SSH and SFTP client for Windows and Linux, with an early Android version, built with Rust and Tauri 2.
 
 No account, no cloud, no sync. Hosts, keys and settings stay on your machine, and they only leave it in a file you export yourself.
 
@@ -73,6 +73,8 @@ Requirements: Windows 10 or 11 with the WebView2 runtime (included in Windows 11
 
 On Linux, the same page offers a `.deb` (Debian, Ubuntu), a `.rpm` (Fedora, openSUSE) and an AppImage, built on Ubuntu 22.04. Requirements: WebKitGTK 4.1, and a running Secret Service (GNOME Keyring or KWallet) to store passwords.
 
+On Android, download `Amarre_x.y.z_android-arm64.apk` from the same page on the phone and open it; Android first asks to allow installs from the browser. Requirements: a 64-bit ARM phone with Android 7 or later and an up-to-date Android System WebView. Updates are installed the same way, over the version in place.
+
 ## Building from source
 
 Prerequisites:
@@ -107,7 +109,7 @@ On Linux, the same command with `--bundles deb,rpm,appimage` writes the packages
 
 ### Android (prototype)
 
-The Android version is a work in progress and is not in the releases: hosts, saved passwords (encrypted by a key of the Android Keystore), terminals and the files of the server work, on an interface made for touch: navigation at the bottom, a row of keys above the keyboard (Esc, Tab, Ctrl, Alt, arrows, Paste), a long press for the menus, one pane at a time. Files and folders of the phone are sent to the server, and those of the server saved to the phone, through the file picker of Android: Amarre asks for no storage permission and only reaches what you pick. While a session, a tunnel or a transfer is open, a notification says so and keeps Android from ending it in the background; swiping the app away from the recent apps closes everything. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
+The Android version is a work in progress: hosts, saved passwords (encrypted by a key of the Android Keystore), terminals and the files of the server work, on an interface made for touch: navigation at the bottom, a row of keys above the keyboard (Esc, Tab, Ctrl, Alt, arrows, Paste), a long press for the menus, one pane at a time. Files and folders of the phone are sent to the server, and those of the server saved to the phone, through the file picker of Android: Amarre asks for no storage permission and only reaches what you pick. While a session, a tunnel or a transfer is open, a notification says so and keeps Android from ending it in the background; swiping the app away from the recent apps closes everything. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
 
 ```powershell
 rustup target add aarch64-linux-android
@@ -115,6 +117,16 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"; $env:NDK_HOME = "$env:ANDRO
 ```
 
 The APK is written to `src-tauri/gen/android/app/build/outputs/apk/universal/debug/`. For the emulator, use the target `x86_64`.
+
+The APK of the releases is signed with a key of its own, alias `amarre`. Without `--debug`, the build takes it from two variables, `ANDROID_KEYSTORE` (path of the keystore) and `ANDROID_KEYSTORE_PASSWORD`; the release workflow takes it from two secrets of the repository, `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. To create the key and store both secrets (the first and the last command ask for the password):
+
+```powershell
+keytool -genkeypair -keystore "$env:USERPROFILE\.tauri\amarre-android.jks" -alias amarre -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Amarre"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.tauri\amarre-android.jks")) | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+```
+
+Keep a copy of that file and its password: Android only installs an update signed with the same key, so losing it means every user has to uninstall Amarre, hosts included, to get the next version. The debug APK has another signature: uninstall it before installing one from the releases.
 
 ## Tests
 
@@ -189,7 +201,7 @@ On Windows. On Linux, `%APPDATA%\amarre` reads `$XDG_CONFIG_HOME/amarre` (`~/.co
 | Open tabs and groups of each window | `%APPDATA%\amarre\session.json` |
 | Place and size of the main window | `%APPDATA%\amarre\window.json` |
 | AI assistants switched on or off | `%APPDATA%\amarre\mcp.json` |
-| Passwords and passphrases | Windows Credential Manager; Secret Service on Linux |
+| Passwords and passphrases | Windows Credential Manager; Secret Service on Linux; encrypted by the Android Keystore on Android |
 | Known host keys | `%USERPROFILE%\.ssh\known_hosts` |
 | Themes, interface size, terminal settings, snippets and tunnels | WebView local storage |
 
