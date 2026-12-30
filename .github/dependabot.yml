@@ -4,11 +4,23 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # One pull request for all, instead of one each.
+    groups:
+      all:
+        patterns: ["*"]
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
       interval: weekly
+    # One pull request for all, instead of one each.
+    groups:
+      all:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    # One pull request for all, instead of one each.
+    groups:
+      all:
+        patterns: ["*"]
