@@ -10,8 +10,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{self, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, MethodKind, MethodSet};
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, FileMode, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode};
+use russh::{Channel, ChannelId, Disconnect, MethodKind, MethodSet};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, FileMode, Handle, Name, OpenFlags, Packet, SftpHandle, SftpString, Status, StatusCode, Version,
+};
 use tokio::net::TcpListener;
 
 pub const PASSWORD: &str = "secret";
@@ -75,7 +77,14 @@ pub fn laravel() -> Tree {
 
 /// Listens on 127.0.0.1 (`port` 0: any free port) and returns the port in use.
 pub async fn start(port: u16, tree: Tree) -> u16 {
-    let config = Arc::new(server::Config { auth_rejection_time: Duration::ZERO, keys: vec![host_key()], ..Default::default() });
+    // Field by field: from russh 0.67 on, the struct cannot be written out here.
+    #[allow(clippy::field_reassign_with_default)]
+    let config = {
+        let mut config = server::Config::default();
+        config.auth_rejection_time = Duration::ZERO;
+        config.keys = vec![host_key()];
+        Arc::new(config)
+    };
     let socket = TcpListener::bind(("127.0.0.1", port)).await.expect("port occupé");
     let port = socket.local_addr().unwrap().port();
     tokio::spawn(async move { Listener(tree).run_on_socket(config, &socket).await });
@@ -245,7 +254,7 @@ impl server::Handler for Client {
         match self.channels.remove(&channel) {
             Some(stream) if name == "sftp" => {
                 session.channel_success(channel)?;
-                let sftp = Sftp { tree: self.tree.clone(), handles: HashMap::new(), next_handle: 0 };
+                let sftp = Sftp { tree: self.tree.clone(), handles: HashMap::new(), next_handle: 0, connection: session.handle() };
                 tokio::spawn(russh_sftp::server::run(stream.into_stream(), sftp));
             }
             _ => session.channel_failure(channel)?,
@@ -383,6 +392,7 @@ struct Sftp {
     /// Handle to (path, folder already listed).
     handles: HashMap<Vec<u8>, (String, bool)>,
     next_handle: u32,
+    connection: server::Handle,
 }
 
 impl Sftp {
@@ -414,6 +424,33 @@ impl russh_sftp::server::Handler for Sftp {
 
     fn unimplemented(&self) -> Self::Error {
         StatusCode::OpUnsupported
+    }
+
+    async fn init(&mut self, _version: u32, _extensions: HashMap<String, String>) -> Reply<Version> {
+        let mut version = Version::new();
+        version.extensions.insert(String::from("posix-rename@openssh.com"), String::from("1"));
+        Ok(version)
+    }
+
+    /// `posix-rename`: as `rename`, over the file that has the name. Two strings, each after its length.
+    async fn extended(&mut self, id: u32, request: String, data: Vec<u8>) -> Reply<Packet> {
+        if request != "posix-rename@openssh.com" {
+            return Err(StatusCode::OpUnsupported);
+        }
+        let string = |at: usize| {
+            let length = u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize;
+            Some((String::from_utf8(data.get(at + 4..at + 4 + length)?.to_vec()).ok()?, at + 4 + length))
+        };
+        let (from, next) = string(0).ok_or(StatusCode::BadMessage)?;
+        let (to, _) = string(next).ok_or(StatusCode::BadMessage)?;
+        {
+            let mut map = self.tree.lock().unwrap();
+            let to = resolve(&map, &SftpString::from(to.clone()), false)?;
+            if matches!(map.get(&to), Some(Node::File { .. } | Node::Link { .. })) {
+                map.remove(&to);
+            }
+        }
+        self.rename(id, SftpString::from(from), SftpString::from(to)).await.map(Packet::Status)
     }
 
     async fn open(&mut self, id: u32, filename: SftpString, pflags: OpenFlags, attrs: FileAttributes) -> Reply<Handle> {
@@ -537,6 +574,10 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn mkdir(&mut self, id: u32, path: SftpString, attrs: FileAttributes) -> Reply<Status> {
+        // Test hook: a folder named `!drop` ends the whole connection, as a server or a network that went away.
+        if path.to_string().ends_with("/!drop") {
+            let _ = self.connection.disconnect(Disconnect::ByApplication, String::new(), String::new()).await;
+        }
         let mut map = self.tree.lock().unwrap();
         let path = resolve(&map, &path, false)?;
         if map.contains_key(&path) {

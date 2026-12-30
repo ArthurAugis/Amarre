@@ -48,7 +48,60 @@ pub struct Entry {
 pub struct RemoteFs {
     pub sftp: SftpSession,
     /// The SFTP session lives as long as the SSH connection is not dropped.
-    pub _connection: Connection,
+    pub connection: Connection,
+}
+
+impl RemoteFs {
+    /// Writes `bytes` beside the file, then puts the result in its place in one step, with the same permissions.
+    /// `false`, with nothing changed, when that would not leave an equivalent file: a link, another owner,
+    /// a folder that takes no new file, a server without `posix-rename`. The caller then writes in place.
+    // Limitation: the file becomes a new one on the disk. ACLs and hard links do not follow, nor does a container
+    // that mounts this single file: it keeps reading the old one until it restarts.
+    async fn replace(&self, path: &str, bytes: &[u8]) -> Result<bool, String> {
+        let Ok(old) = self.sftp.symlink_metadata(path).await else { return Ok(false) };
+        if old.is_symlink() || old.is_dir() {
+            return Ok(false);
+        }
+        let (folder, name) = path.rsplit_once('/').map_or((String::new(), path), |(folder, name)| (format!("{folder}/"), name));
+        let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |age| age.as_nanos());
+        let beside = format!("{folder}.{name}.{stamp:x}.amarre");
+        // Private until it has the permissions of the original: it may hold secrets.
+        let private = FileAttributes { permissions: Some(0o600), ..FileAttributes::empty() };
+        let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+        let Ok(file) = self.sftp.open_with_flags_and_attributes(&beside, flags, private).await else { return Ok(false) };
+        let result = self.fill_and_swap(file, &beside, path, &old, bytes).await;
+        if !matches!(result, Ok(true)) {
+            // After a lost connection it stays there, under its own name.
+            let _ = self.sftp.remove_file(&beside).await;
+        }
+        result
+    }
+
+    async fn fill_and_swap(
+        &self,
+        mut file: russh_sftp::client::fs::File,
+        beside: &str,
+        path: &str,
+        old: &FileAttributes,
+        bytes: &[u8],
+    ) -> Result<bool, String> {
+        use tokio::io::AsyncWriteExt;
+        file.write_all(bytes).await.map_err(text)?;
+        file.shutdown().await.map_err(text)?;
+        let mode = FileAttributes { permissions: old.permissions.map(|bits| bits & 0o7777), ..FileAttributes::empty() };
+        if self.sftp.set_metadata(beside, mode).await.is_err() {
+            return Ok(false);
+        }
+        let new = self.sftp.symlink_metadata(beside).await.map_err(text)?;
+        if (new.uid, new.gid) != (old.uid, old.gid) || new.size != Some(bytes.len() as u64) {
+            return Ok(false);
+        }
+        match self.sftp.posix_rename(beside, path).await {
+            Ok(done) => Ok(done),
+            Err(SftpError::Status(_)) => Ok(false),
+            Err(error) => Err(text(error)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -357,8 +410,7 @@ impl Fs {
 
     /// Replaces the content of a text file and returns its new modification time. `expected`: the time it had
     /// when it was read; when the file has changed since, nothing is written and `None` is returned.
-    // Limitation: written in place (permissions and owner are kept), so a connection lost during the write
-    // leaves the file cut short. The editor still holds the text: save again.
+    /// On a server that can, the file is replaced at once: a connection lost midway leaves the old content whole.
     pub async fn write_text(&self, path: &str, content: &str, expected: Option<Option<u64>>) -> Result<Option<Option<u64>>, String> {
         use tokio::io::AsyncWriteExt;
         if let Some(expected) = expected
@@ -366,9 +418,15 @@ impl Fs {
         {
             return Ok(None);
         }
-        let mut file = self.writer(path).await?;
-        file.write_all(content.as_bytes()).await.map_err(text)?;
-        file.shutdown().await.map_err(text)?;
+        let replaced = match self {
+            Fs::Remote(remote) => remote.replace(path, content.as_bytes()).await?,
+            _ => false,
+        };
+        if !replaced {
+            let mut file = self.writer(path).await?;
+            file.write_all(content.as_bytes()).await.map_err(text)?;
+            file.shutdown().await.map_err(text)?;
+        }
         Ok(Some(self.stat(path).await?.and_then(|meta| meta.modified)))
     }
 

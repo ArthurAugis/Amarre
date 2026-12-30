@@ -398,8 +398,9 @@ function render(): void {
     el("p", { className: "setting-label", textContent: t("Scrollback") }),
     segmented(t("Scrollback"), SCROLLBACKS, (lines) => t("{0} lines", lines.toLocaleString("en-US")), terminal.scrollback, (lines) => (terminal.scrollback = lines)),
     el("label", { className: "switch-row" }, reconnect, t("Reconnect automatically when the connection drops")),
-    // Limitation: on Android no assistant can start Amarre, and new versions are installed by hand.
-    ...(PHONE ? [] : [...shortcuts(), ...assistants(), ...updates()]),
+    // Limitation: on Android no assistant can start Amarre.
+    ...(PHONE ? [] : [...shortcuts(), ...assistants()]),
+    ...updates(),
   );
 }
 
@@ -465,13 +466,27 @@ let found: { version: string; notes: string } | null = null;
 let updateStatus = "";
 let busy = false;
 
+/**
+ * The updater of Tauri is for computers: on a phone, the page asks GitHub itself. A release counts once its APK is there,
+ * which comes last.
+ */
+async function checkRelease(): Promise<typeof found> {
+  const answer = await fetch("https://api.github.com/repos/ArthurAugis/Amarre/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+  if (!answer.ok) throw new Error(`GitHub: ${answer.status}`);
+  const release = (await answer.json()) as { tag_name: string; body: string | null; assets: { name: string }[] };
+  const latest = release.tag_name.replace(/^v/, "");
+  const [theirs, ours] = [latest, await getVersion()].map((each) => each.split(".").map(Number));
+  const step = theirs.map((part, index) => part - (ours[index] ?? 0)).find((difference) => difference !== 0) ?? 0;
+  return step > 0 && release.assets.some(({ name }) => name.endsWith(".apk")) ? { version: latest, notes: release.body ?? "" } : null;
+}
+
 /** Looks for a newer release. Silent when nothing is found, unless the user asked (`manual`). */
 async function checkUpdates(manual: boolean): Promise<void> {
   busy = true;
   if (manual) updateStatus = t("Checking");
   render();
   try {
-    found = await invoke<typeof found>("update_check");
+    found = PHONE ? await checkRelease() : await invoke<typeof found>("update_check");
     updateStatus = found ? t("Version {0} is available.", found.version) : manual ? t("Amarre is up to date.") : "";
   } catch (error) {
     updateStatus = manual ? t("Could not check: {0}", String(error)) : "";
@@ -508,12 +523,14 @@ function updates(): HTMLElement[] {
       "div",
       { className: "row update-row" },
       el("button", { type: "button", textContent: t("Check for updates"), disabled: busy, onclick: () => checkUpdates(true) }),
-      ...(found ? [el("button", { type: "button", className: "primary", textContent: t("Install and restart"), disabled: busy, onclick: installUpdate })] : []),
+      ...(found ? [el("button", { type: "button", className: "primary", textContent: PHONE ? t("Download") : t("Install and restart"), disabled: busy, onclick: () => (PHONE ? window.AmarreAndroid?.openRelease() : installUpdate()) })] : []),
       el("span", { id: "update-status", role: "status", textContent: updateStatus }),
     ),
     el("p", {
       className: "hint",
-      textContent: t("{0}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Installing closes the open sessions.", version ? t("Amarre {0}. ", version) : ""),
+      textContent: PHONE
+        ? t("{0}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Download the APK there and open it: it installs over this version and keeps your hosts.", version ? t("Amarre {0}. ", version) : "")
+        : t("{0}Checking asks github.com for the latest release; nothing about you or your hosts is sent. Installing closes the open sessions.", version ? t("Amarre {0}. ", version) : ""),
     }),
   ];
 }
@@ -536,4 +553,4 @@ getVersion().then((value) => {
   render();
 });
 // One window asks, not each of them.
-if (!PHONE && settings.updates && getCurrentWebview().label === "main") checkUpdates(false);
+if (settings.updates && getCurrentWebview().label === "main") checkUpdates(false);

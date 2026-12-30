@@ -447,6 +447,29 @@ mod tests {
         assert!(should_write(OnConflict::Newer, &at(None), Some(&at(Some(1)))));
     }
 
+    // ---- editor
+
+    #[tokio::test]
+    async fn a_remote_save_replaces_the_file_at_once_and_keeps_what_it_was() {
+        let tree = testserver::laravel();
+        let remote = remote(tree.clone()).await;
+        let env = "/home/test/site/.env";
+        remote.write_text(env, "APP_KEY=new", None).await.unwrap().unwrap();
+        let link = "/home/test/site/public/current.txt";
+        tree.lock().unwrap().insert(link.into(), Node::Link { target: "/home/test/site/storage/app/public/logo.txt".into() });
+        remote.write_text(link, "through the link", None).await.unwrap().unwrap();
+
+        let map = tree.lock().unwrap();
+        let file = |path: &str| match &map[path] {
+            Node::File { data, mode, .. } => (String::from_utf8_lossy(data).into_owned(), *mode),
+            other => panic!("{path}: {other:?}"),
+        };
+        assert_eq!(file(env), (String::from("APP_KEY=new"), 0o600));
+        assert_eq!(file("/home/test/site/storage/app/public/logo.txt"), (String::from("through the link"), 0o664));
+        assert!(matches!(map[link], Node::Link { .. }), "the link stays a link");
+        assert!(map.keys().all(|path| !path.ends_with(".amarre")), "nothing is left beside");
+    }
+
     // ---- local to local
 
     #[tokio::test]

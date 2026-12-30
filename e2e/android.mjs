@@ -289,6 +289,22 @@ try {
   check("in a full screen program, a finger sends arrows up", /^(\x1b[[O]A)+$/.test(got), got);
   await typeRaw("\x1b[?1049l");
 
+  // ---- selection: a long press takes the word, dragging takes more, a button copies
+  await typeRaw("\r\npick/this-word and the rest\r\n");
+  await until("line to select", `screen().includes("pick/this-word")`);
+  const line = await page(`(() => { const n = $$(".leaf.focused .xterm-rows > div").find((n) => n.textContent.replaceAll("\\u00a0", " ").startsWith("pick/this-word")).getBoundingClientRect(); return [n.left, n.top + n.height / 2]; })()`);
+  const cell = await page(`(() => { const n = document.createElement("canvas").getContext("2d"); const s = getComputedStyle($(".leaf.focused .xterm-rows")); n.font = s.fontSize + " " + s.fontFamily; return n.measureText("m").width; })()`);
+  const word = [origin.x + (line[0] + cell * 3) * origin.scale, origin.y + line[1] * origin.scale].map((value) => String(Math.round(value)));
+  shell("input", "swipe", ...word, ...word, "900");
+  await sleep(300);
+  shot("5-selection");
+  await tap(`named(".term-selection button", "Copy")`);
+  check("the bar leaves with the selection", await page(`!seen($(".leaf.focused .term-selection"))`));
+  await sent();
+  await key("Paste");
+  got = (await sent()).join("");
+  check("a long press selects the word, Copy copies it", got.includes("pick/this-word") && !got.includes("rest"), got);
+
   // ---- clipboard
   await sent();
   await page(`navigator.clipboard.writeText("from the clipboard").catch(() => {})`);

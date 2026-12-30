@@ -62,8 +62,14 @@ interface Pane {
   observer: ResizeObserver | null;
   /** Opens the search bar of the terminal, when there is one. */
   find: (() => void) | null;
+  /** Strip over the pane that says what its connection is doing, whenever it is not simply connected. */
+  status: HTMLElement;
+  /** Timer that keeps the strip current. */
+  ticker: number | null;
   /** Timer of the next automatic reconnection, while one is waiting. */
   retry: number | null;
+  /** Rank of the automatic reconnection under way or waiting; 0 when the user connects. */
+  attempt: number;
   sessionId: number | null;
   connecting: boolean;
 }
@@ -951,9 +957,40 @@ function describe(error: ConnectError): string {
   }
 }
 
-function setState(pane: Pane, state: "connecting" | "connected" | "closed"): void {
+/** `why`: the reason of a "closed", for the strip of the pane. */
+function setState(pane: Pane, state: "connecting" | "connected" | "closed", why = t("Disconnected")): void {
+  if (!paneByEl.has(pane.el)) return;
+  stopRetry(pane);
   pane.el.dataset.state = state;
+  if (pane.ticker !== null) clearTimeout(pane.ticker);
+  pane.ticker = null;
+  pane.status.hidden = true;
+  if (state === "closed" && pane.host) showStatus(pane, why, el("button", { type: "button", textContent: t("Reconnect"), onclick: () => reconnect(pane) }));
+  // Most connections take less than that: the strip would only flash.
+  else if (state === "connecting" && pane.host) {
+    const text = pane.attempt > 0 ? t("Reconnecting to {0}", pane.host.name) : t("Connecting to {0}", pane.host.name);
+    pane.ticker = window.setTimeout(() => showStatus(pane, text), 400);
+  }
+  updateTab(pane.tab);
   countSessions();
+}
+
+function showStatus(pane: Pane, text: string, ...more: HTMLElement[]): void {
+  pane.status.replaceChildren(el("span", { role: "status", textContent: text }), ...more);
+  pane.status.hidden = false;
+}
+
+function stopRetry(pane: Pane): void {
+  if (pane.retry !== null) clearTimeout(pane.retry);
+  pane.retry = null;
+}
+
+/** `attempt`: see `Pane`. */
+function reconnect(pane: Pane, attempt = 0): void {
+  if (pane.connecting) return;
+  if (pane.term) return void connect(pane, null, attempt);
+  pane.attempt = attempt;
+  pane.files?.reconnect();
 }
 
 /** Sessions open, opening or about to reconnect: what the notification of Android stands for. */
@@ -966,18 +1003,45 @@ function note(pane: Pane, text: string): void {
   pane.term?.write(`\r\n\x1b[33m${text}\x1b[0m\r\n\x1b[2m${t("Press Enter to reconnect")}\x1b[0m\r\n`);
 }
 
-// Seconds before each automatic reconnection; after the last one, the terminal waits for Enter.
-const RETRY_DELAYS = [2, 5, 10, 30];
+// Seconds before each automatic reconnection; after the last one, about half an hour later, the pane waits for the user.
+const RETRY_DELAYS = [2, 5, 10, 30, ...Array<number>(30).fill(60)];
 
 /** After a dropped connection or a failed retry: announces the next attempt, or gives up and waits for Enter. */
 function retrySoon(pane: Pane, attempt: number, why: string): void {
+  if (!paneByEl.has(pane.el)) return;
+  setState(pane, "closed", why);
   if (!autoReconnect() || attempt >= RETRY_DELAYS.length) return note(pane, why);
-  const seconds = RETRY_DELAYS[attempt];
-  const next = t("Reconnecting in {0} s (attempt {1} of {2}). Press Enter to retry now.", seconds, attempt + 1, RETRY_DELAYS.length);
-  pane.term?.write(`\r\n\x1b[33m${why}\x1b[0m\r\n\x1b[2m${next}\x1b[0m\r\n`);
-  pane.retry = window.setTimeout(() => connect(pane, null, attempt + 1), seconds * 1000);
+  // Once in the terminal, among its output; the strip then follows each attempt.
+  if (attempt === 0) pane.term?.write(`\r\n\x1b[33m${why}\x1b[0m\r\n\x1b[2m${t("Reconnecting by itself. Press Enter to retry now.")}\x1b[0m\r\n`);
+  const due = Date.now() + RETRY_DELAYS[attempt] * 1000;
+  pane.attempt = attempt + 1;
+  pane.retry = window.setTimeout(() => reconnect(pane, attempt + 1), RETRY_DELAYS[attempt] * 1000);
+  const left = el("span", { className: "leaf-status-left" });
+  const button = (textContent: string, onclick: () => void) => el("button", { type: "button", textContent, onclick });
+  showStatus(
+    pane,
+    why,
+    left,
+    button(t("Reconnect now"), () => reconnect(pane, attempt + 1)),
+    button(t("Stop"), () => {
+      setState(pane, "closed", why);
+      note(pane, why);
+    }),
+  );
+  const tick = () => {
+    left.textContent = t("Reconnecting in {0} s (attempt {1})", Math.max(0, Math.ceil((due - Date.now()) / 1000)), attempt + 1);
+    pane.ticker = window.setTimeout(tick, 1000);
+  };
+  tick();
   countSessions();
 }
+
+/** The network is back, or the user is: no reason to wait for the end of the countdown. */
+function retryNow(): void {
+  for (const pane of paneByEl.values()) if (pane.retry !== null) reconnect(pane, pane.attempt);
+}
+window.addEventListener("online", retryNow);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && retryNow());
 
 /** Where the output of a session lands in this window. */
 function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { closed: string; lost: boolean }> {
@@ -987,9 +1051,9 @@ function sessionChannel(pane: Pane, term: Terminal): Channel<ArrayBuffer | { clo
       term.write(new Uint8Array(message));
     } else {
       pane.sessionId = null;
-      setState(pane, "closed");
-      if (message.lost) retrySoon(pane, 0, tr(message.closed));
-      else note(pane, tr(message.closed));
+      if (message.lost) return retrySoon(pane, 0, tr(message.closed));
+      setState(pane, "closed", tr(message.closed));
+      note(pane, tr(message.closed));
     }
   };
   return onEvent;
@@ -1005,7 +1069,7 @@ async function attach(pane: Pane, sessionId: number): Promise<void> {
     // This terminal may not have the size of the one left behind.
     invoke("ssh_resize", { id: sessionId, cols: term.cols, rows: term.rows });
   } catch (error) {
-    setState(pane, "closed");
+    setState(pane, "closed", String(error));
     note(pane, String(error));
   }
 }
@@ -1014,10 +1078,8 @@ async function attach(pane: Pane, sessionId: number): Promise<void> {
 async function connect(pane: Pane, trustFingerprint: string | null = null, attempt = 0, answers: string[] = []): Promise<void> {
   const { host, term } = pane;
   if (host === null || term === null) return;
-  // Whoever connects, a waiting retry is no longer needed.
-  if (pane.retry !== null) clearTimeout(pane.retry);
-  pane.retry = null;
   pane.connecting = true;
+  pane.attempt = attempt;
   setState(pane, "connecting");
 
   const onEvent = sessionChannel(pane, term);
@@ -1049,10 +1111,10 @@ async function connect(pane: Pane, trustFingerprint: string | null = null, attem
       const more = await askQuestions(host, error);
       if (more !== null) return connect(pane, null, attempt, [...answers, ...more]);
     }
-    setState(pane, "closed");
     // Only a failure of the network is worth another try: a refused password or key would be refused again.
-    if (attempt > 0 && (typeof error === "string" || error.kind === "other")) retrySoon(pane, attempt, describe(error));
-    else note(pane, describe(error));
+    if (attempt > 0 && (typeof error === "string" || error.kind === "other")) return retrySoon(pane, attempt, describe(error));
+    setState(pane, "closed", describe(error));
+    note(pane, describe(error));
   } finally {
     pane.connecting = false;
   }
@@ -1066,6 +1128,9 @@ function updateTab(tab: Tab): void {
   const name = named ? paneName(named) : t("New tab");
   tab.label.textContent = others > 0 ? `${name} +${others}` : name;
   tab.handle.querySelector<HTMLElement>(".tab-tile")!.dataset.color = named?.host?.color ?? "";
+  // The worst of its panes shows on the tab, which may be behind another.
+  const states = all.filter((pane) => pane?.host).map((pane) => pane.el.dataset.state);
+  tab.handle.dataset.state = ["closed", "connecting"].find((state) => states.includes(state)) ?? "";
 }
 
 function focusPane(pane: Pane): void {
@@ -1080,7 +1145,8 @@ function focusPane(pane: Pane): void {
 function createPane(tab: Tab): Pane {
   const title = el("span", { className: "leaf-title" });
   const body = el("div", { className: "leaf-body" });
-  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, retry: null, sessionId: null, connecting: false };
+  const status = el("div", { className: "leaf-status", hidden: true });
+  const pane: Pane = { tab, el: null!, title, body, host: null, term: null, files: null, history: null, observer: null, find: null, status, ticker: null, retry: null, attempt: 0, sessionId: null, connecting: false };
   const historyButton = iconButton(t("History and snippets"), "history", () => toggleHistory(pane));
   historyButton.classList.add("leaf-history");
   historyButton.hidden = true;
@@ -1114,6 +1180,7 @@ function createPane(tab: Tab): Pane {
       ...splitButtons,
       iconButton(t("Close pane"), "close", () => closePane(pane)),
     ),
+    status,
     body,
   );
   pane.el.style.flexGrow = "1";
@@ -1353,7 +1420,11 @@ function startFiles(pane: Pane, host: Host | null, path?: string): void {
     askTrust: (fingerprint, address) => askTrust(host!, fingerprint, address),
     askQuestions: (asked) => askQuestions(host!, asked as Extract<ConnectError, { kind: "interactive" }>),
     describe: (error) => describe(error as ConnectError),
-    onState: (state) => setState(pane, state),
+    onState: (state, why, again) => {
+      if (again) return retrySoon(pane, pane.attempt, why!);
+      if (state === "connected") pane.attempt = 0;
+      setState(pane, state, why);
+    },
   });
   pane.title.textContent = paneName(pane);
   updateTab(pane.tab);
@@ -1467,7 +1538,8 @@ function openSearch(term: Terminal, search: SearchAddon, screen: HTMLElement): v
 }
 
 function disposePane(pane: Pane): void {
-  if (pane.retry !== null) clearTimeout(pane.retry);
+  stopRetry(pane);
+  if (pane.ticker !== null) clearTimeout(pane.ticker);
   if (pane.sessionId !== null) invoke("ssh_close", { id: pane.sessionId });
   pane.files?.dispose();
   pane.observer?.disconnect();

@@ -57,12 +57,15 @@ export interface FilesOptions {
   /** Questions of the server at login, passed as received; `null` when the user gave up. */
   askQuestions(asked: unknown): Promise<string[] | null>;
   describe(error: unknown): string;
-  onState(state: "connecting" | "connected" | "closed"): void;
+  /** `why`: the reason of a "closed". `again`: the connection was working and may come back, another try is worth it. */
+  onState(state: "connecting" | "connected" | "closed", why?: string, again?: boolean): void;
   /** Folder to open instead of the home folder: where the pane was before moving to this window. */
   path?: string;
 }
 
 export interface FilesView {
+  /** Connects again after the connection was lost, in the folder shown. */
+  reconnect(): void;
   dispose(): void;
   /** Folder currently shown. */
   path(): string;
@@ -757,20 +760,31 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   });
 
   async function connect(trustFingerprint: string | null = null, answers: string[] = []): Promise<void> {
+    const known = view.fs;
     options.onState("connecting");
-    message.textContent = t("Connecting");
+    message.textContent = "";
     try {
       if (options.host === null) {
         view.fs = { kind: "local" };
         view.path = await invoke<string>("fs_home", { fs: view.fs });
       } else {
-        const opened = await invoke<{ id: number; home: string }>("sftp_open", { hostId: options.host.id, trustFingerprint, answers });
+        const onLost = new Channel<null>();
+        const opened = await invoke<{ id: number; home: string }>("sftp_open", { hostId: options.host.id, trustFingerprint, answers, onLost });
         if (!views.has(view)) return void invoke("sftp_close", { id: opened.id }); // pane closed in the meantime
-        view.fs = { kind: "remote", id: opened.id };
-        view.path = opened.home;
+        onLost.onmessage = () => {
+          if (!views.has(view)) return;
+          invoke("sftp_close", { id: opened.id });
+          options.onState("closed", t("Connection lost"), true);
+        };
+        // The same object, for all that holds it: an open editor, the clipboard, failures to retry.
+        if (known?.kind === "remote") known.id = opened.id;
+        else {
+          view.fs = { kind: "remote", id: opened.id };
+          view.path = opened.home;
+        }
       }
       options.onState("connected");
-      await load(options.path || view.path);
+      await load(known ? view.path : options.path || view.path);
     } catch (caught) {
       const error = caught as { kind?: string; fingerprint?: string; address?: string };
       if (error.kind === "unknownHost" && views.has(view) && (await options.askTrust(error.fingerprint!, error.address!))) {
@@ -780,8 +794,9 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
         const more = await options.askQuestions(caught);
         if (more !== null) return connect(null, [...answers, ...more]);
       }
-      options.onState("closed");
-      message.replaceChildren(`${options.describe(caught)} `, button(t("Retry"), () => connect()));
+      // Only a failure of the network is worth another try, and only where the connection has worked.
+      options.onState("closed", options.describe(caught), known !== null && (typeof caught === "string" || error.kind === "other"));
+      if (local) message.replaceChildren(`${options.describe(caught)} `, button(t("Retry"), () => connect()));
     }
   }
   connect();
@@ -789,6 +804,7 @@ export function mountFiles(body: HTMLElement, options: FilesOptions): FilesView 
   body.querySelectorAll("select").forEach(customSelect);
   return {
     path: () => view.path,
+    reconnect: () => void connect(),
     dispose() {
       views.delete(view);
       if (view.fs?.kind === "remote") invoke("sftp_close", { id: view.fs.id });

@@ -233,7 +233,14 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
         _via: via,
         reverse: target.reverse,
     };
-    let config = Arc::new(client::Config { keepalive_interval: Some(Duration::from_secs(30)), ..Default::default() });
+    // Field by field: from russh 0.67 on, the struct cannot be written out here.
+    #[allow(clippy::field_reassign_with_default)]
+    let config = {
+        let mut config = client::Config::default();
+        // A silent server is given up after three unanswered requests: a dead connection shows within a minute or so.
+        config.keepalive_interval = Some(Duration::from_secs(15));
+        Arc::new(config)
+    };
     // A refused host key comes back from russh as a generic error:
     // the real reason is the one left in `rejection`.
     let explain = |error: russh::Error| rejection.lock().unwrap().take().unwrap_or_else(|| ConnectError::other(error));
@@ -245,20 +252,20 @@ pub async fn open(target: Target, known_hosts_file: PathBuf) -> Result<Connectio
         }
     };
     let mut session =
-        tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| ConnectError::other("Connection timed out"))?.map_err(&explain)?;
+        tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| ConnectError::other("Connection timed out"))?.map_err(explain)?;
 
     let mut saved_password = None;
     let auth = match target.auth {
         Auth::Password { password } => {
             saved_password = Some(password.clone());
-            session.authenticate_password(&target.user, password).await.map_err(&explain)?
+            session.authenticate_password(&target.user, password).await.map_err(explain)?
         }
         Auth::Agent => agent_auth(&mut session, &target.user, &mut running_agent().await?).await?,
         Auth::Key { path, passphrase } => {
             let key = keys::load_secret_key(expand_home(&path), passphrase.as_deref())
                 .map_err(|error| ConnectError::other(format!("Cannot read key: {error}")))?;
-            let hash = session.best_supported_rsa_hash().await.map_err(&explain)?.flatten();
-            session.authenticate_publickey(&target.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await.map_err(&explain)?
+            let hash = session.best_supported_rsa_hash().await.map_err(explain)?.flatten();
+            session.authenticate_publickey(&target.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await.map_err(explain)?
         }
     };
     match auth {
@@ -322,7 +329,7 @@ pub async fn sftp(target: Target, known_hosts_file: PathBuf) -> Result<RemoteFs,
     let channel = connection.channel_open_session().await.map_err(ConnectError::other)?;
     channel.request_subsystem(true, "sftp").await.map_err(ConnectError::other)?;
     let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.map_err(ConnectError::other)?;
-    Ok(RemoteFs { sftp, _connection: connection })
+    Ok(RemoteFs { sftp, connection })
 }
 
 /// Runs one command on its own connection and returns its standard output.

@@ -3,7 +3,7 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import type { Terminal } from "@xterm/xterm";
 
-import { el } from "./dom";
+import { el, iconButton } from "./dom";
 import { t } from "./i18n";
 
 export const PHONE = navigator.userAgent.includes("Android");
@@ -12,7 +12,7 @@ document.documentElement.classList.toggle("phone", PHONE);
 /** What MainActivity.kt offers the page: the web view gives access neither to the clipboard nor to the activity. */
 declare global {
   interface Window {
-    AmarreAndroid?: { clipboard(): string; leave(): void; keepAlive(text: string, busy: boolean): void };
+    AmarreAndroid?: { clipboard(): string; copy(text: string): void; leave(): void; openRelease(): void; keepAlive(text: string, busy: boolean): void };
   }
 }
 
@@ -119,10 +119,12 @@ export function touchTerminal(term: Terminal, screen: HTMLElement): void {
   // or the mouse (less, vim, tmux). xterm ignores a made-up wheel event for the scrollback, hence the two ways.
   // Limitation: the text stops with the finger, it does not coast.
   let last = 0;
+  const selection = touchSelection(term, screen);
   screen.addEventListener("touchstart", (event) => (last = event.touches[0].clientY), { passive: true });
   screen.addEventListener("touchmove", (event) => {
     event.preventDefault();
     const { clientX, clientY } = event.touches[0];
+    if (selection(clientX, clientY)) return;
     const text = term.element?.querySelector(".xterm-screen");
     if (!text) return;
     const row = text.clientHeight / term.rows;
@@ -132,6 +134,101 @@ export function touchTerminal(term: Terminal, screen: HTMLElement): void {
     if (term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none") term.scrollLines(lines);
     else text.dispatchEvent(new WheelEvent("wheel", { deltaY: lines * row, clientX, clientY, bubbles: true, cancelable: true }));
   });
+}
+
+/**
+ * A long press selects the word under the finger, which then drags the end of the selection; a bar offers to copy it.
+ * Returns what a move of the finger goes through first: true when it was for the selection, and must not scroll.
+ */
+function touchSelection(term: Terminal, screen: HTMLElement): (x: number, y: number) => boolean {
+  /** First and last cell of the word pressed, counted from the top of the scrollback; null when no selection is being made. */
+  let word: [number, number] | null = null;
+  let press: { timer: number; x: number; y: number } | null = null;
+
+  const cellAt = (x: number, y: number): number => {
+    const box = term.element!.querySelector(".xterm-screen")!.getBoundingClientRect();
+    const place = (at: number, size: number, count: number) => Math.min(count - 1, Math.max(0, Math.floor((at / size) * count)));
+    return (term.buffer.active.viewportY + place(y - box.top, box.height, term.rows)) * term.cols + place(x - box.left, box.width, term.cols);
+  };
+  const select = (from: number, to: number) => term.select(from % term.cols, Math.floor(from / term.cols), to - from + 1);
+  const filled = (cell: number) => {
+    const chars = term.buffer.active.getLine(Math.floor(cell / term.cols))?.getCell(cell % term.cols);
+    // The second half of a wide character has no width of its own.
+    return chars !== undefined && (chars.getWidth() === 0 || chars.getChars().trim() !== "");
+  };
+  const drop = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  };
+
+  const bar = el(
+    "div",
+    { className: "term-search term-selection", role: "toolbar", ariaLabel: t("Selected text"), hidden: true },
+    el("button", {
+      type: "button",
+      className: "primary",
+      textContent: t("Copy"),
+      onclick: () => {
+        window.AmarreAndroid?.copy(term.getSelection());
+        term.clearSelection();
+      },
+    }),
+    iconButton(t("Clear the selection"), "close", () => term.clearSelection()),
+  );
+  // Neither the focus nor the selection of the terminal changes under a tap on the bar.
+  for (const type of ["mousedown", "click"]) bar.addEventListener(type, (event) => (type === "mousedown" ? event.preventDefault() : event.stopPropagation()));
+  screen.append(bar);
+  term.onSelectionChange(() => {
+    bar.hidden = !term.hasSelection();
+    // Away from the text selected: at the bottom when that starts in the upper half.
+    const start = term.getSelectionPosition()?.start.y;
+    if (start !== undefined) bar.classList.toggle("low", start - term.buffer.active.viewportY < term.rows / 2);
+  });
+
+  screen.addEventListener(
+    "touchstart",
+    (event) => {
+      drop();
+      word = null;
+      if (event.touches.length > 1 || bar.contains(event.target as Node)) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      const timer = window.setTimeout(() => {
+        press = null;
+        let from = cellAt(x, y);
+        let to = from;
+        if (filled(from)) {
+          // To the blanks around, or the ends of the line: a path or an address comes whole.
+          while (from % term.cols > 0 && filled(from - 1)) from--;
+          while ((to + 1) % term.cols > 0 && filled(to + 1)) to++;
+        }
+        word = [from, to];
+        select(from, to);
+        navigator.vibrate?.(20);
+      }, 450);
+      press = { timer, x, y };
+    },
+    { passive: true },
+  );
+  // The tap that would follow clears the selection, and opens the keyboard.
+  screen.addEventListener("touchend", (event) => {
+    drop();
+    if (word) event.preventDefault();
+    word = null;
+  });
+  screen.addEventListener("touchcancel", () => {
+    drop();
+    word = null;
+  });
+
+  return (x, y) => {
+    if (press && Math.hypot(x - press.x, y - press.y) > 10) drop();
+    if (!word) return press !== null;
+    const box = screen.getBoundingClientRect();
+    if (term.buffer.active.type === "normal" && (y < box.top + 24 || y > box.bottom - 24)) term.scrollLines(y < box.top + 24 ? -1 : 1);
+    const cell = cellAt(x, y);
+    select(Math.min(cell, word[0]), Math.max(cell, word[1]));
+    return true;
+  };
 }
 
 /** Back closes what is open on top, then leaves the session for the home page (`home`, false when already there), then the app. */

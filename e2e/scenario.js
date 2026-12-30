@@ -395,6 +395,7 @@
       row(leaf, name).dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     };
     const enter = (leaf, name) => row(leaf, name).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const strip = (leaf = focused()) => (leaf.querySelector(".leaf-status").hidden ? "" : leaf.querySelector(".leaf-status").textContent);
     const button = (leaf, label) => [...leaf.querySelectorAll("button")].find((node) => node.textContent.startsWith(label));
     const path = (leaf) => leaf.querySelector(".files-path");
     const go = (leaf, where) => {
@@ -1041,6 +1042,22 @@
     menuOn(pane.querySelector(".files-list"), "New file");
     answer(pane, "note.txt");
     await until("creation refused on a taken name", () => pane.querySelector(".files-message").textContent.includes("already taken"));
+
+    // The connection of an idle file pane ends: seen without a click, then back in the same folder.
+    const folderBefore = path(pane).value;
+    menuOn(row(pane, "note.txt"), "Edit");
+    await until("editor open before the connection drops", () => $(".editor-text")?.value === "line one\nline two");
+    // Test hook of the server: this name ends the connection.
+    menuOn(pane.querySelector(".files-list"), "New folder");
+    answer(pane, "!drop");
+    await until("files: lost connection seen by itself", () => pane.dataset.state === "closed" && /^Connection lostReconnecting in [12] s \(attempt 1\)Reconnect nowStop$/.test(strip(pane)));
+    await until("files: reconnected by itself", () => pane.dataset.state === "connected" && strip(pane) === "", 8000);
+    await until("files: same folder after the reconnection", () => path(pane).value === folderBefore && Boolean(row(pane, "note.txt")));
+    $(".editor-text").value = "line one\nline 2";
+    $(".editor-text").dispatchEvent(new Event("input", { bubbles: true }));
+    button($("dialog.editor"), "Save").click();
+    await until("files: an editor left open saves after the reconnection", () => $(".editor-note").textContent === "Saved");
+    button($("dialog.editor"), "Close").click();
     menuOn(pane.querySelector(".files-list"), "New folder");
     answer(pane, "box");
     await until("folder created from the menu", () => row(pane, "box")?.dataset.kind === "dir");
@@ -1325,10 +1342,20 @@
     type("\r");
     await until("Enter reconnects after an exit", () => state(0) === "connected");
     type("!drop");
-    await until("dropped connection: retry announced", () => state(0) === "closed" && lastLine() === "Reconnecting in 2 s (attempt 1 of 4). Press Enter to retry now.");
+    await until("dropped connection: retry announced", () => state(0) === "closed" && lastLine() === "Reconnecting by itself. Press Enter to retry now.");
+    await check("dropped connection: strip with the reason and the countdown", /^Connection closed by server.*Reconnecting in [12] s \(attempt 1\)Reconnect nowStop$/.test(strip()), strip());
+    await check("dropped connection: shown on the tab", $(".tab").dataset.state === "closed");
     await until("dropped connection: reconnected by itself", () => state(0) === "connected" && lastLine().startsWith("Amarre test server"), 8000);
+    await check("reconnected: no strip, no mark on the tab", strip() === "" && $(".tab").dataset.state === "");
     type("!drop");
-    await until("second drop announced", () => state(0) === "closed" && lastLine().startsWith("Reconnecting in 2 s"));
+    await until("drop before Stop", () => strip().endsWith("Stop"));
+    button(focused(), "Stop").click();
+    await sleep(2500);
+    await check("Stop: no more retry, a button to reconnect", state(0) === "closed" && /^Connection closed by server.*Reconnect$/.test(strip()) && lastLine() === "Press Enter to reconnect", strip());
+    button(focused(), "Reconnect").click();
+    await until("the button of the strip reconnects", () => state(0) === "connected");
+    type("!drop");
+    await until("second drop announced", () => state(0) === "closed" && lastLine().startsWith("Reconnecting by itself"));
     type("\r");
     await until("Enter retries without waiting", () => state(0) === "connected", 1500);
     await sleep(2500);

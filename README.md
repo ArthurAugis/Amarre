@@ -11,7 +11,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 **Terminal**
 - SSH sessions in tabs, with horizontal and vertical splits and preset layouts
 - Tab groups with names and colours, drag to reorder, collapse, and move tabs or whole groups to another window without dropping the session
-- Automatic reconnection when a connection drops (optional), or Enter to reconnect
+- Automatic reconnection when a connection drops (optional), for terminals and file panes, which come back to the same folder; a strip over the pane says what is wrong, when the next attempt is, or that it is connecting, and a dot on the tab says it from afar
 - Search in the terminal output (Ctrl+Shift+F)
 - Keyboard shortcuts for tabs and splits, listed in Settings
 - Snippets: saved commands you can edit, typed at the prompt or run at once, in one terminal or in every terminal of the tab
@@ -26,7 +26,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Optional MCP server, off by default: an AI assistant such as Claude Code runs commands and transfers files on the hosts you allow
 - Drag and drop files and folders from the file manager onto a remote pane, and, on Windows, from a pane out to Explorer
 - Right-click menu: new file, new folder, rename, copy, cut and paste on the server itself, permissions, delete, folder size
-- Built-in editor for text files, local or remote: double-click, edit, Ctrl+S
+- Built-in editor for text files, local or remote: double-click, edit, Ctrl+S; on a server that allows it, a save replaces the file in one step, so a connection lost midway never leaves it cut short
 - Sort by name, size, date or permissions
 
 **Hosts and keys**
@@ -37,7 +37,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Startup command per host, typed in every terminal opened on it
 - Keychain: generate Ed25519 keys, with an optional passphrase, paste or import existing private keys (OpenSSH, PEM or PuTTY `.ppk`), assign them to hosts
 - Authorise a key on a host in one click, like `ssh-copy-id`
-- Import from `~/.ssh/config`
+- Import from `~/.ssh/config`, with the files it includes (`Include`) and its jump hosts (`ProxyJump`)
 - Tunnels through a host: local (`ssh -L`), remote (`ssh -R`) and SOCKS proxy (`ssh -D`), started by hand or with the app; like a terminal, they ask before trusting a new host and pass on the codes its login asks for, and so do the history and the key deployment
 - Encrypted export and import of hosts, keys, passwords, custom themes, snippets and tunnels in a single file
 
@@ -60,7 +60,7 @@ No account, no cloud, no sync. Hosts, keys and settings stay on your machine, an
 - Passwords and key passphrases are stored in the keyring of the system (Windows Credential Manager; on Linux the Secret Service: GNOME Keyring, KWallet), never in configuration files.
 - The server host key is checked on every connection against a `known_hosts` file. An unknown key is shown with its fingerprint and must be accepted; a changed key blocks the connection.
 - Export files that contain keys or passwords are always encrypted with a passphrase ([age](https://age-encryption.org)).
-- Besides the SSH connections you open, the app makes a single request: it asks this repository's GitHub releases whether a newer version exists. It sends nothing about you or your hosts, and can be turned off in Settings.
+- Besides the SSH connections you open, the app makes a single request: it asks this repository's GitHub releases whether a newer version exists. It sends nothing about you or your hosts, and can be turned off in Settings. On Android it asks the GitHub API the same thing.
 - Updates are signed; the app refuses one whose signature does not match the key it was built with.
 
 ## Installation
@@ -73,7 +73,7 @@ Requirements: Windows 10 or 11 with the WebView2 runtime (included in Windows 11
 
 On Linux, the same page offers a `.deb` (Debian, Ubuntu), a `.rpm` (Fedora, openSUSE) and an AppImage, built on Ubuntu 22.04. Requirements: WebKitGTK 4.1, and a running Secret Service (GNOME Keyring or KWallet) to store passwords.
 
-On Android, download `Amarre_x.y.z_android-arm64.apk` from the same page on the phone and open it; Android first asks to allow installs from the browser. Requirements: a 64-bit ARM phone with Android 7 or later and an up-to-date Android System WebView. Updates are installed the same way, over the version in place.
+On Android, download `Amarre_x.y.z_android-arm64.apk` from the same page on the phone and open it; Android first asks to allow installs from the browser. Requirements: a 64-bit ARM phone with Android 7 or later and an up-to-date Android System WebView. A new version is announced in Settings, with a button that opens its page; it is installed the same way, over the version in place.
 
 ## Building from source
 
@@ -109,7 +109,7 @@ On Linux, the same command with `--bundles deb,rpm,appimage` writes the packages
 
 ### Android (prototype)
 
-The Android version is a work in progress: hosts, saved passwords (encrypted by a key of the Android Keystore), terminals and the files of the server work, on an interface made for touch: navigation at the bottom, a row of keys above the keyboard (Esc, Tab, Ctrl, Alt, arrows, Paste), a long press for the menus, one pane at a time. Files and folders of the phone are sent to the server, and those of the server saved to the phone, through the file picker of Android: Amarre asks for no storage permission and only reaches what you pick. Export, import and private key files go through the same picker: an export made on the PC brings its hosts to the phone. While a session, a tunnel or a transfer is open, a notification says so and keeps Android from ending it in the background; swiping the app away from the recent apps closes everything. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
+The Android version is a work in progress: hosts, saved passwords (encrypted by a key of the Android Keystore), terminals and the files of the server work, on an interface made for touch: navigation at the bottom, a row of keys above the keyboard (Esc, Tab, Ctrl, Alt, arrows, Paste), a long press for the menus or, in a terminal, to select text and copy it, one pane at a time. Files and folders of the phone are sent to the server, and those of the server saved to the phone, through the file picker of Android: Amarre asks for no storage permission and only reaches what you pick. Export, import and private key files go through the same picker: an export made on the PC brings its hosts to the phone. A `~/.ssh/config` picked there comes without the files it includes. While a session, a tunnel or a transfer is open, a notification says so and keeps Android from ending it in the background; swiping the app away from the recent apps closes everything. It needs JDK 17 or later, the Android SDK with NDK 28.2, and the Rust target of the phone:
 
 ```powershell
 rustup target add aarch64-linux-android

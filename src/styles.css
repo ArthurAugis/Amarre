@@ -19,6 +19,7 @@
   --focus: color-mix(in srgb, var(--accent), var(--text) 45%);
   --ok: #3ecf8e;
   --danger: #ff6b7d;
+  --warn: #e5a50a;
   --mono: "Cascadia Mono", Consolas, monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -786,6 +787,77 @@ button.nav-item:hover {
   background: var(--danger);
 }
 
+.leaf[data-state="connecting"] .leaf-title::before,
+.tab[data-state="connecting"] .tab-tile::after {
+  background: var(--warn);
+  animation: waiting 900ms ease-in-out infinite alternate;
+}
+
+@keyframes waiting {
+  to {
+    opacity: 0.25;
+  }
+}
+
+/* A tab whose connection needs a look, even behind another. */
+.tab-tile {
+  position: relative;
+}
+
+.tab[data-state="connecting"] .tab-tile::after,
+.tab[data-state="closed"] .tab-tile::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--chrome);
+  border-radius: 50%;
+}
+
+.tab[data-state="closed"] .tab-tile::after {
+  background: var(--danger);
+}
+
+.leaf-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface), var(--warn) 14%);
+  border-bottom: 1px solid var(--line);
+}
+
+.leaf[data-state="closed"] .leaf-status {
+  background: color-mix(in srgb, var(--surface), var(--danger) 14%);
+}
+
+.leaf-status > [role="status"] {
+  overflow-wrap: anywhere;
+}
+
+.leaf-status-left {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.leaf-status button {
+  height: 26px;
+}
+
+.leaf-status > span:last-of-type {
+  margin-right: auto;
+}
+
+/* The last known content of a folder, out of reach until the connection is back. */
+.leaf:is([data-state="closed"], [data-state="connecting"]) .files-list {
+  opacity: 0.45;
+}
+
 .leaf > header .icon {
   width: 24px;
   height: 24px;
@@ -831,6 +903,15 @@ button.nav-item:hover {
   flex: 1 1 180px;
   min-width: 60px;
   height: 28px;
+}
+
+.term-selection.low {
+  top: auto;
+  bottom: 14px;
+}
+
+.term-selection[hidden] {
+  display: none;
 }
 
 .term-search-count {
@@ -2212,10 +2293,24 @@ body {
   justify-content: center;
   gap: 4px;
   min-width: 0;
+  position: relative;
   height: 52px;
   margin: 0;
   overflow: hidden;
   font-size: 11px;
+}
+
+/* No room for the word: a dot on the button. */
+.phone .nav-item #update-badge:not([hidden]) {
+  display: block;
+  position: absolute;
+  top: 6px;
+  left: calc(50% + 10px);
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  overflow: hidden;
+  text-indent: 20px;
 }
 
 .phone :is(#hosts, #keys, #tunnels, #settings) {

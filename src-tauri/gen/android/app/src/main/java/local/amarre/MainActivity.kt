@@ -1,9 +1,13 @@
 package local.amarre
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.system.Os
@@ -36,6 +40,19 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun clipboard(): String =
       getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
+
+    @JavascriptInterface
+    fun copy(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Amarre", text))
+
+    /** The page of the latest version, in the browser: Android only installs an app that the user opened. */
+    @JavascriptInterface
+    fun openRelease() = runOnUiThread {
+      try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ArthurAugis/Amarre/releases/latest")))
+      } catch (_: ActivityNotFoundException) {
+        // No browser on this phone.
+      }
+    }
 
     @JavascriptInterface
     fun leave() = runOnUiThread { moveTaskToBack(true) }

@@ -456,15 +456,30 @@ struct SftpOpened {
     home: String,
 }
 
+/// `on_lost` hears once when the connection ends by itself, never after `sftp_close`.
 #[tauri::command]
 async fn sftp_open(
     host_id: String,
     trust_fingerprint: Option<String>,
     answers: Vec<String>,
+    on_lost: Channel<()>,
     files: State<'_, Files>,
 ) -> Result<SftpOpened, ConnectError> {
     let (target, known_hosts_file) = target_for(&host_id, trust_fingerprint, answers)?;
-    let fs = Fs::Remote(Arc::new(ssh::sftp(target, known_hosts_file).await?));
+    let remote = Arc::new(ssh::sftp(target, known_hosts_file).await?);
+    // Nothing is read from an idle SFTP session: without this, a dropped connection would only show at the next click.
+    let watched = Arc::downgrade(&remote);
+    tauri::async_runtime::spawn(async move {
+        while let Some(remote) = watched.upgrade() {
+            if remote.connection.is_closed() {
+                let _ = on_lost.send(());
+                return;
+            }
+            drop(remote);
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
+    let fs = Fs::Remote(remote);
     let home = fs.home().await.map_err(ConnectError::other)?;
     let id = files.next_id.fetch_add(1, Ordering::Relaxed);
     files.remotes.lock().unwrap().insert(id, fs);
@@ -729,14 +744,20 @@ fn ssh_config_import(path: Option<String>) -> Result<ConfigImported, String> {
         None => std::env::home_dir().ok_or("User folder not found")?.join(".ssh").join("config"),
     };
     let text = chosen_text(&source).map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
-    let found = sshconfig::parse(&text, &std::env::var("USERNAME").unwrap_or_default());
+    let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();
+    let found = sshconfig::parse(&text, &user, source.parent());
     let file = hosts::default_file()?;
     let known = hosts::load(&file)?;
     let total = found.len();
-    let fresh: Vec<Host> = found
-        .into_iter()
-        .filter(|host| !known.iter().any(|k| k.id == host.id || (&k.address, k.port, &k.user) == (&host.address, host.port, &host.user)))
-        .collect();
+    let same = |host: &Host| {
+        known.iter().find(|k| k.id == host.id || (&k.address, k.port, &k.user) == (&host.address, host.port, &host.user)).map(|k| k.id.clone())
+    };
+    // A jump host already known keeps its own identifier: the hosts behind it must name that one.
+    let kept: HashMap<String, String> = found.iter().filter_map(|host| Some((host.id.clone(), same(host)?))).collect();
+    let mut fresh: Vec<Host> = found.into_iter().filter(|host| !kept.contains_key(&host.id)).collect();
+    for host in &mut fresh {
+        host.jump = host.jump.take().map(|jump| kept.get(&jump).cloned().unwrap_or(jump));
+    }
     let passwords = fresh.iter().filter(|host| host.auth == HostAuth::Password).count();
     let added = hosts::merge(&file, fresh)?.len();
     Ok(ConfigImported { added, skipped: total - added, passwords })
